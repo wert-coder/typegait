@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Typegait E2E Fixture</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 24px;
+        max-width: 720px;
+      }
+      .field {
+        margin-bottom: 18px;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      input,
+      textarea,
+      #target-ce {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 8px;
+        font: inherit;
+        border: 1px solid #888;
+        border-radius: 4px;
+      }
+      #target-ce {
+        min-height: 72px;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Typegait E2E Fixture</h1>
+    <p>Stable form fields used by the end-to-end tests. Do not rename ids.</p>
+
+    <div class="field">
+      <label for="target-input">Target input</label>
+      <input id="target-input" type="text" autocomplete="off" spellcheck="false" />
+    </div>
+
+    <div class="field">
+      <label for="other-input">Other input</label>
+      <input id="other-input" type="text" autocomplete="off" spellcheck="false" />
+    </div>
+
+    <div class="field">
+      <label for="target-textarea">Target textarea</label>
+      <textarea id="target-textarea" rows="5" autocomplete="off" spellcheck="false"></textarea>
+    </div>
+
+    <div class="field">
+      <label for="target-ce">Target contenteditable</label>
+      <div id="target-ce" contenteditable="true" role="textbox" aria-label="Target contenteditable"></div>
+    </div>
+  </body>
+</html>

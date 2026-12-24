@@ -1,0 +1,870 @@
+import type { Plan, PlanOp } from '../core/types';
+import type {
+  AbortMessage,
+  AbortReasonCode,
+  ArmMessage,
+  PingResponse,
+  SessionMetrics,
+  SessionPhase,
+  SessionState,
+  SetSpeedMessage,
+  StateMessage,
+} from '../shared/messages';
+import { createFieldAdapter } from './adapters';
+import type { FieldAdapter } from './adapters';
+import { TargetRejection, isElementVisible } from './dom';
+import type { EditResult, FieldState, GuardFailure } from './types';
+import { Hud } from './hud';
+import type { HudView } from './hud';
+import { TimingScheduler, clampSpeedFactor } from './scheduler';
+
+/** Small settle delay between locking the target and executing the first op. */
+export const INITIAL_SETTLE_MS = 50;
+/** Throttled progress emission interval during countdown/active. */
+export const PROGRESS_EMIT_INTERVAL_MS = 100;
+/** Also emit progress after this many executed ops. */
+export const PROGRESS_EMIT_EVERY_OPS = 3;
+/** Countdown HUD refresh interval. */
+export const COUNTDOWN_TICK_MS = 100;
+
+export type ActivePhase = 'countdown' | 'active' | 'paused';
+export type AnyPhase = SessionPhase | 'idle';
+
+export function isRunningPhase(phase: AnyPhase): phase is ActivePhase {
+  return phase === 'countdown' || phase === 'active' || phase === 'paused';
+}
+
+export function isTerminalPhase(phase: AnyPhase): boolean {
+  return phase === 'completed' || phase === 'aborted' || phase === 'error';
+}
+
+const MODIFIER_KEYS: ReadonlySet<string> = new Set([
+  'Shift',
+  'Control',
+  'Alt',
+  'Meta',
+  'AltGraph',
+  'CapsLock',
+  'NumLock',
+  'ScrollLock',
+  'Fn',
+  'FnLock',
+  'OS',
+  'Symbol',
+  'SymbolLock',
+  'Hyper',
+  'Super',
+]);
+
+function emptyMetrics(): SessionMetrics {
+  return { mistakesCorrected: 0, backspaces: 0, typedOps: 0 };
+}
+
+/** Alt+Shift+P / Alt+Shift+X belong to the extension commands. */
+export function isExtensionCommandCombo(event: Pick<KeyboardEvent, 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'code' | 'key'>): boolean {
+  if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return false;
+  if (event.code === 'KeyP' || event.code === 'KeyX') return true;
+  const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+  return key === 'p' || key === 'x';
+}
+
+/** Which trusted keydowns abort the session while active/paused. */
+export function isAbortingKeydown(
+  event: Pick<KeyboardEvent, 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'code' | 'key'>,
+): boolean {
+  const key = typeof event.key === 'string' ? event.key : '';
+  if (key === '' || MODIFIER_KEYS.has(key)) return false;
+  if (isExtensionCommandCombo(event)) return false;
+  if (key === 'Backspace' || key === 'Enter' || key === 'Tab' || key === 'Delete') return true;
+  // Printable keys have single-character key values (letters, digits, punctuation, space).
+  return key.length === 1;
+}
+
+export function validateArmMessage(message: ArmMessage): string | null {
+  if (!message || typeof message !== 'object') return 'Malformed arm message.';
+  if (typeof message.sessionId !== 'string' || message.sessionId.length === 0) return 'Missing sessionId.';
+  if (typeof message.countdownMs !== 'number' || !Number.isFinite(message.countdownMs) || message.countdownMs < 0) {
+    return 'Invalid countdownMs.';
+  }
+  const plan = message.plan;
+  if (!plan || typeof plan !== 'object') return 'Missing plan.';
+  if (typeof plan.text !== 'string') return 'Plan text is missing.';
+  if (!Array.isArray(plan.ops) || plan.ops.length === 0) return 'Plan has no operations.';
+  for (const op of plan.ops) {
+    if (!op || typeof op !== 'object') return 'Malformed plan operation.';
+    if (typeof op.kind !== 'string') return 'Malformed plan operation.';
+    if (typeof op.delayMs !== 'number' || !Number.isFinite(op.delayMs) || op.delayMs < 0) {
+      return 'Malformed plan delay.';
+    }
+    if (op.kind === 'type') {
+      if (typeof op.text !== 'string' || op.text.length === 0) return 'Malformed type operation.';
+    } else if (op.kind !== 'backspace' && op.kind !== 'pause') {
+      return 'Unknown plan operation kind.';
+    }
+  }
+  return null;
+}
+
+function sendRuntimeMessage(message: StateMessage): void {
+  try {
+    const chromeApi = (globalThis as { chrome?: typeof chrome }).chrome;
+    const runtime = chromeApi?.runtime as unknown as { sendMessage?: (msg: unknown) => unknown } | undefined;
+    if (!runtime || typeof runtime.sendMessage !== 'function') return;
+    const maybe = runtime.sendMessage.call(runtime, message);
+    if (maybe && typeof (maybe as Promise<unknown>).then === 'function') {
+      (maybe as Promise<unknown>).then(undefined, () => {
+        /* side panel / extension page closed: ignore */
+      });
+    }
+  } catch {
+    /* extension context invalidated or no receiver */
+  }
+}
+
+function mapAbortMessage(message: AbortMessage): { reasonCode: AbortReasonCode; message: string } {
+  const reason = typeof message.reason === 'string' ? message.reason.trim() : '';
+  const lower = reason.toLowerCase();
+  if (lower === '') {
+    return message.external === true
+      ? { reasonCode: 'external', message: 'Stopped by Typegait.' }
+      : { reasonCode: 'user', message: 'Stopped by user.' };
+  }
+  if (lower === 'user') return { reasonCode: 'user', message: 'Stopped by user.' };
+  if (
+    lower === 'tab-or-window-changed' ||
+    lower === 'tab-changed' ||
+    lower === 'tab-switch' ||
+    lower === 'window-changed' ||
+    lower === 'window-blur' ||
+    /tab.*(chang|switch|clos)/.test(lower) ||
+    /window.*(chang|focus|lost|blur)/.test(lower)
+  ) {
+    return { reasonCode: 'tab-or-window-changed', message: 'The active tab or window changed.' };
+  }
+  if (lower === 'navigation' || lower.includes('navigat')) {
+    return { reasonCode: 'navigation', message: 'The page is navigating away.' };
+  }
+  if (lower === 'visibility-hidden' || lower.includes('hidden')) {
+    return { reasonCode: 'visibility-hidden', message: 'The page became hidden.' };
+  }
+  if (lower === 'timeout') {
+    return { reasonCode: 'timeout', message: 'The session timed out.' };
+  }
+  if (lower === 'external') {
+    return { reasonCode: 'external', message: 'Stopped by Typegait.' };
+  }
+  if (lower === 'emergency shortcut' || lower === 'emergency' || message.external === true) {
+    return { reasonCode: 'external', message: `Stopped by Typegait (${reason}).` };
+  }
+  return { reasonCode: 'user', message: 'Stopped by user.' };
+}
+
+export class ContentController {
+  private phase: AnyPhase = 'idle';
+  private sessionId = '';
+  private plan: Plan | null = null;
+  private ops: PlanOp[] = [];
+  private planOpCount = 0;
+  private currentOpIndex = 0;
+  private countdownRemainingMs: number | undefined;
+  private targetLabel: string | undefined;
+  private speedFactor = 1;
+  private elapsedAccumMs = 0;
+  private activeSegmentStart: number | null = null;
+  private message: string | undefined;
+  private reasonCode: AbortReasonCode | undefined;
+  private metrics: SessionMetrics = emptyMetrics();
+  private lockedTarget: HTMLElement | null = null;
+  private adapter: FieldAdapter | null = null;
+  private expected: FieldState | null = null;
+  private scheduler: TimingScheduler | null = null;
+  private generation = 0;
+  private applying = false;
+
+  private countdownTimer: ReturnType<typeof setTimeout> | null = null;
+  private countdownEndsAt = 0;
+  private progressTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastEmitAt = 0;
+  private opsSinceEmit = 0;
+
+  private observer: MutationObserver | null = null;
+  private listenersAttached = false;
+
+  private readonly hud: Hud;
+
+  constructor() {
+    this.hud = new Hud({
+      onTogglePause: () => {
+        this.togglePause();
+      },
+      onStop: () => {
+        this.userAbort();
+      },
+      onDismiss: () => {
+        this.dismissHud();
+      },
+    });
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Introspection                                                          */
+  /* ---------------------------------------------------------------------- */
+
+  getPhase(): AnyPhase {
+    return this.phase;
+  }
+
+  isHudMounted(): boolean {
+    return this.hud.mounted;
+  }
+
+  getHud(): Hud {
+    return this.hud;
+  }
+
+  getState(): SessionState | null {
+    if (this.phase === 'idle') return null;
+    return this.buildState();
+  }
+
+  private now(): number {
+    return Date.now();
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Message dispatch                                                       */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Handle a chrome.runtime message. Responses are always synchronous, so the
+   * listener returns false. Unknown messages are ignored (no response).
+   */
+  handleMessage(message: unknown, sendResponse: (response: unknown) => void): boolean {
+    if (!message || typeof message !== 'object') return false;
+    const type = (message as { type?: unknown }).type;
+    switch (type) {
+      case 'TG_PING':
+        sendResponse(this.ping());
+        return false;
+      case 'TG_ARM':
+        sendResponse(this.arm(message as ArmMessage));
+        return false;
+      case 'TG_TOGGLE_PAUSE':
+        sendResponse(this.handleTogglePauseMessage());
+        return false;
+      case 'TG_ABORT':
+        sendResponse(this.handleAbortMessage(message as AbortMessage));
+        return false;
+      case 'TG_SET_SPEED':
+        sendResponse(this.handleSetSpeedMessage(message as SetSpeedMessage));
+        return false;
+      case 'TG_DISMISS_HUD':
+        sendResponse({ ok: true, dismissed: this.dismissHud(), phase: this.phase });
+        return false;
+      default:
+        return false;
+    }
+  }
+
+  ping(): PingResponse {
+    return { ok: true, ready: true, phase: this.phase };
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Arm / countdown                                                        */
+  /* ---------------------------------------------------------------------- */
+
+  arm(message: ArmMessage): { ok: boolean; phase: AnyPhase; sessionId?: string; error?: string } {
+    if (isRunningPhase(this.phase)) {
+      // Never allow concurrent sessions; restate the current state.
+      this.emitStateNow();
+      return { ok: false, phase: this.phase, error: 'busy' };
+    }
+    const invalid = validateArmMessage(message);
+    if (invalid) {
+      return { ok: false, phase: this.phase, error: invalid };
+    }
+
+    this.teardownSession();
+
+    this.sessionId = message.sessionId;
+    this.plan = message.plan;
+    this.ops = message.plan.ops;
+    this.planOpCount = message.plan.ops.length;
+    this.currentOpIndex = 0;
+    this.phase = 'countdown';
+    this.speedFactor = 1;
+    this.countdownRemainingMs = message.countdownMs;
+    this.countdownEndsAt = this.now() + message.countdownMs;
+    this.targetLabel = undefined;
+    this.message = undefined;
+    this.reasonCode = undefined;
+    this.elapsedAccumMs = 0;
+    this.activeSegmentStart = null;
+    this.metrics = emptyMetrics();
+    this.lastEmitAt = 0;
+    this.opsSinceEmit = 0;
+    this.scheduler = new TimingScheduler(() => this.now());
+
+    this.attachSafetyListeners();
+    this.startCountdown();
+    this.updateHud();
+    this.emitStateNow();
+    return { ok: true, phase: 'countdown', sessionId: this.sessionId };
+  }
+
+  private startCountdown(): void {
+    const gen = this.generation;
+    const tick = (): void => {
+      if (gen !== this.generation || this.phase !== 'countdown') return;
+      const remaining = Math.max(0, this.countdownEndsAt - this.now());
+      this.countdownRemainingMs = remaining;
+      if (remaining <= 0) {
+        this.countdownTimer = null;
+        this.finishCountdown(gen);
+        return;
+      }
+      this.updateHud();
+      this.emitProgressThrottled();
+      this.countdownTimer = setTimeout(tick, Math.min(COUNTDOWN_TICK_MS, remaining));
+    };
+    const firstDelay = Math.max(0, Math.min(COUNTDOWN_TICK_MS, this.countdownEndsAt - this.now()));
+    this.countdownTimer = setTimeout(tick, firstDelay);
+  }
+
+  private finishCountdown(gen: number): void {
+    if (gen !== this.generation || this.phase !== 'countdown') return;
+    this.countdownRemainingMs = undefined;
+    const anchor = document.activeElement as HTMLElement | null;
+    try {
+      if (!anchor || anchor === document.body || anchor === document.documentElement) {
+        throw new TargetRejection(
+          'unsupported-target',
+          'No editable text field is focused. Click a text input, textarea, or plain contenteditable field and try again.',
+        );
+      }
+      if (this.isHudNode(anchor)) {
+        throw new TargetRejection('unsupported-target', 'Fields inside the Typegait HUD cannot be locked.');
+      }
+      const adapter = createFieldAdapter(anchor);
+      const initial = adapter.capture();
+      adapter.preflight(this.plan as Plan);
+      // Lock established only after every validation passed.
+      this.lockedTarget = anchor;
+      this.adapter = adapter;
+      this.expected = initial;
+      this.targetLabel = adapter.label;
+      this.phase = 'active';
+      this.currentOpIndex = 0;
+      this.elapsedAccumMs = 0;
+      this.activeSegmentStart = this.now();
+      this.updateHud();
+      this.emitStateNow();
+      void this.runSession(gen);
+    } catch (error) {
+      if (error instanceof TargetRejection) {
+        this.abortSession(error.reasonCode, error.message, 'error');
+      } else {
+        this.abortSession('error', 'Could not lock the selected field.', 'error');
+      }
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Active loop                                                            */
+  /* ---------------------------------------------------------------------- */
+
+  private async runSession(gen: number): Promise<void> {
+    const scheduler = this.scheduler;
+    const ops = this.ops;
+    if (!scheduler) return;
+    try {
+      const settled = await scheduler.wait(INITIAL_SETTLE_MS, { pinned: true });
+      if (settled === 'aborted' || gen !== this.generation || this.phase !== 'active') return;
+
+      for (let index = 0; index < ops.length; index += 1) {
+        if (!this.guardOrAbort(gen)) return;
+        const op = ops[index];
+        if (!op) return;
+
+        const waited = await scheduler.wait(op.delayMs, { pinned: op.pinned === true });
+        if (waited === 'aborted' || gen !== this.generation || this.phase !== 'active') return;
+
+        // Immediately after every wait, and before executing the op: full guard.
+        if (!this.guardOrAbort(gen)) return;
+
+        if (op.kind === 'type' || op.kind === 'backspace') {
+          const adapter = this.adapter;
+          const expected = this.expected;
+          if (!adapter || !expected) {
+            this.abortSession('lock-lost', 'The locked field is no longer available.');
+            return;
+          }
+          this.applying = true;
+          let edit: EditResult;
+          try {
+            edit = op.kind === 'type' ? adapter.type(op.text, expected) : adapter.backspace(expected);
+          } catch {
+            edit = { ok: false, reasonCode: 'verification-failed', message: 'The edit could not be applied.' };
+          } finally {
+            this.applying = false;
+          }
+          if (gen !== this.generation || this.phase !== 'active') return;
+          if (!edit.ok) {
+            this.abortSession('verification-failed', edit.message);
+            return;
+          }
+          this.expected = edit.state;
+          if (op.kind === 'type') {
+            this.metrics.typedOps += 1;
+          } else {
+            this.metrics.backspaces += 1;
+            if (op.role === 'correction') this.metrics.mistakesCorrected += 1;
+          }
+        }
+        // PauseOp: its delay has been served; there is no DOM edit.
+
+        if (gen !== this.generation || this.phase !== 'active') return;
+        this.currentOpIndex = index + 1;
+        this.updateHud();
+        this.opsSinceEmit += 1;
+        this.emitProgressThrottled();
+      }
+
+      if (gen !== this.generation || this.phase !== 'active') return;
+      // Final verification before completing.
+      if (!this.guardOrAbort(gen)) return;
+      this.terminate('completed', undefined, 'Done');
+    } catch {
+      if (gen === this.generation && this.phase === 'active') {
+        this.abortSession('error', 'Unexpected error while typing.');
+      }
+    }
+  }
+
+  private guardOrAbort(gen: number): boolean {
+    if (gen !== this.generation || this.phase !== 'active') return false;
+    const failure = this.guardLock();
+    if (failure) {
+      this.abortSession(failure.reasonCode, failure.message);
+      return false;
+    }
+    return true;
+  }
+
+  /** Full safety-guard evaluation against the exact locked field and caret. */
+  private guardLock(): GuardFailure | null {
+    const target = this.lockedTarget;
+    const adapter = this.adapter;
+    const expected = this.expected;
+    if (!target || !adapter || !expected) {
+      return { reasonCode: 'lock-lost', message: 'The locked field is no longer available.' };
+    }
+    if (!target.isConnected) {
+      return { reasonCode: 'target-gone', message: 'The locked field was removed from the page.' };
+    }
+    if (!isElementVisible(target)) {
+      return { reasonCode: 'lock-lost', message: 'The locked field is no longer visible.' };
+    }
+    const editable = adapter.checkEditable();
+    if (editable) return editable;
+    if (document.activeElement !== target) {
+      return { reasonCode: 'focus-change', message: 'Focus moved away from the locked field.' };
+    }
+    return adapter.verify(expected);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Pause / resume / speed                                                 */
+  /* ---------------------------------------------------------------------- */
+
+  togglePause(): { ok: boolean; phase: AnyPhase; ignored?: boolean } {
+    if (this.phase === 'active') {
+      this.pauseActiveTiming();
+      this.phase = 'paused';
+      this.scheduler?.pause();
+      this.updateHud();
+      this.emitStateNow();
+      return { ok: true, phase: 'paused' };
+    }
+    if (this.phase === 'paused') {
+      // Re-verify lock/caret before continuing.
+      const failure = this.guardLock();
+      if (failure) {
+        this.abortSession(failure.reasonCode, failure.message);
+        return { ok: false, phase: this.phase };
+      }
+      this.phase = 'active';
+      this.activeSegmentStart = this.now();
+      this.scheduler?.resume();
+      this.updateHud();
+      this.emitStateNow();
+      return { ok: true, phase: 'active' };
+    }
+    return { ok: false, phase: this.phase, ignored: true };
+  }
+
+  private handleTogglePauseMessage(): { ok: boolean; phase: AnyPhase; ignored?: boolean } {
+    return this.togglePause();
+  }
+
+  setSpeed(factor: number): number {
+    if (!isRunningPhase(this.phase)) return this.speedFactor;
+    const applied = this.scheduler ? this.scheduler.setSpeed(factor) : clampSpeedFactor(factor);
+    this.speedFactor = applied;
+    this.updateHud();
+    this.emitProgressThrottled();
+    return applied;
+  }
+
+  private handleSetSpeedMessage(message: SetSpeedMessage): { ok: boolean; speedFactor: number; phase: AnyPhase } {
+    const factor = this.setSpeed(message.factor);
+    return { ok: isRunningPhase(this.phase), speedFactor: factor, phase: this.phase };
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Abort / completion                                                     */
+  /* ---------------------------------------------------------------------- */
+
+  userAbort(): void {
+    if (isRunningPhase(this.phase)) this.abortSession('user', 'Stopped by user.');
+  }
+
+  private handleAbortMessage(message: AbortMessage): { ok: boolean; phase: AnyPhase } {
+    if (isRunningPhase(this.phase)) {
+      const mapped = mapAbortMessage(message);
+      this.abortSession(mapped.reasonCode, mapped.message);
+    }
+    return { ok: true, phase: this.phase };
+  }
+
+  /**
+   * Hard abort. No auto-resume, no retry, no relock. Clears timers/listeners,
+   * drops plan/target references, updates the HUD and emits state immediately.
+   */
+  abortSession(reasonCode: AbortReasonCode, message: string, phase: 'aborted' | 'error' = 'aborted'): boolean {
+    if (!isRunningPhase(this.phase)) return false;
+    this.terminate(phase, reasonCode, message);
+    return true;
+  }
+
+  private terminate(phase: 'completed' | 'aborted' | 'error', reasonCode: AbortReasonCode | undefined, message: string): void {
+    // Invalidate any in-flight countdown/loop/trailing emit first.
+    this.generation += 1;
+    this.clearTimers();
+    const scheduler = this.scheduler;
+    this.scheduler = null;
+    if (scheduler) scheduler.abort();
+    this.pauseActiveTiming();
+    this.cleanupSafetyListeners();
+    this.applying = false;
+
+    this.phase = phase;
+    this.countdownRemainingMs = undefined;
+    this.reasonCode = reasonCode;
+    this.message = message;
+
+    // Drop plan/target references; keep only generic session metadata.
+    this.plan = null;
+    this.ops = [];
+    this.lockedTarget = null;
+    this.adapter = null;
+    this.expected = null;
+
+    this.updateHud();
+    this.emitStateNow();
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* HUD dismiss                                                            */
+  /* ---------------------------------------------------------------------- */
+
+  dismissHud(): boolean {
+    if (isTerminalPhase(this.phase) || this.phase === 'idle') {
+      this.hud.hide();
+      return true;
+    }
+    return false;
+  }
+
+  /** Full cleanup (used when the script is torn down / by tests). */
+  dispose(): void {
+    this.teardownSession();
+    this.phase = 'idle';
+    this.sessionId = '';
+    this.countdownEndsAt = 0;
+  }
+
+  private teardownSession(): void {
+    this.generation += 1;
+    this.clearTimers();
+    const scheduler = this.scheduler;
+    this.scheduler = null;
+    if (scheduler) scheduler.abort();
+    this.cleanupSafetyListeners();
+    this.hud.hide();
+
+    this.plan = null;
+    this.ops = [];
+    this.planOpCount = 0;
+    this.currentOpIndex = 0;
+    this.countdownRemainingMs = undefined;
+    this.countdownEndsAt = 0;
+    this.targetLabel = undefined;
+    this.lockedTarget = null;
+    this.adapter = null;
+    this.expected = null;
+    this.speedFactor = 1;
+    this.elapsedAccumMs = 0;
+    this.activeSegmentStart = null;
+    this.message = undefined;
+    this.reasonCode = undefined;
+    this.metrics = emptyMetrics();
+    this.applying = false;
+    this.lastEmitAt = 0;
+    this.opsSinceEmit = 0;
+  }
+
+  private clearTimers(): void {
+    if (this.countdownTimer !== null) {
+      clearTimeout(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+    if (this.progressTimer !== null) {
+      clearTimeout(this.progressTimer);
+      this.progressTimer = null;
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Elapsed time                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  private pauseActiveTiming(): void {
+    if (this.activeSegmentStart !== null) {
+      this.elapsedAccumMs += Math.max(0, this.now() - this.activeSegmentStart);
+      this.activeSegmentStart = null;
+    }
+  }
+
+  private currentElapsedMs(): number {
+    if (this.phase === 'countdown' || this.phase === 'idle') return 0;
+    const live = this.activeSegmentStart !== null ? Math.max(0, this.now() - this.activeSegmentStart) : 0;
+    return this.elapsedAccumMs + live;
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* State emission                                                         */
+  /* ---------------------------------------------------------------------- */
+
+  private buildState(): SessionState {
+    const phase: SessionPhase = this.phase === 'idle' ? 'error' : this.phase;
+    const state: SessionState = {
+      sessionId: this.sessionId,
+      phase,
+      planOpCount: this.planOpCount,
+      currentOpIndex: this.currentOpIndex,
+      lockLevel: 'exact-field',
+      speedFactor: this.speedFactor,
+      elapsedMs: Math.round(this.currentElapsedMs()),
+      metrics: { ...this.metrics },
+      updatedAt: this.now(),
+    };
+    if (phase === 'countdown') {
+      state.countdownRemainingMs = Math.max(0, Math.round(this.countdownRemainingMs ?? 0));
+    }
+    if (this.targetLabel !== undefined) state.targetLabel = this.targetLabel;
+    if (this.message !== undefined) state.message = this.message;
+    if (this.reasonCode !== undefined) state.reasonCode = this.reasonCode;
+    return state;
+  }
+
+  private emitStateNow(): void {
+    if (this.phase === 'idle') return;
+    if (this.progressTimer !== null) {
+      clearTimeout(this.progressTimer);
+      this.progressTimer = null;
+    }
+    this.lastEmitAt = this.now();
+    this.opsSinceEmit = 0;
+    sendRuntimeMessage({ type: 'TG_STATE', state: this.buildState() });
+  }
+
+  private emitProgressThrottled(): void {
+    if (this.phase === 'idle') return;
+    const now = this.now();
+    if (now - this.lastEmitAt >= PROGRESS_EMIT_INTERVAL_MS || this.opsSinceEmit >= PROGRESS_EMIT_EVERY_OPS) {
+      this.emitStateNow();
+      return;
+    }
+    if (this.progressTimer !== null) return;
+    const gen = this.generation;
+    const delay = Math.max(0, PROGRESS_EMIT_INTERVAL_MS - (now - this.lastEmitAt));
+    this.progressTimer = setTimeout(() => {
+      this.progressTimer = null;
+      if (gen !== this.generation) return;
+      if (this.phase === 'idle') return;
+      this.emitStateNow();
+    }, delay);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* HUD helpers                                                            */
+  /* ---------------------------------------------------------------------- */
+
+  private isHudNode(node: Node | null | undefined): boolean {
+    return this.hud.containsNode(node);
+  }
+
+  private buildHudView(): HudView {
+    return {
+      phase: this.phase,
+      countdownRemainingMs: this.countdownRemainingMs ?? 0,
+      targetLabel: this.targetLabel,
+      currentOpIndex: this.currentOpIndex,
+      planOpCount: this.planOpCount,
+      speedFactor: this.speedFactor,
+      message: this.message,
+      reasonCode: this.reasonCode,
+    };
+  }
+
+  private updateHud(): void {
+    if (this.phase === 'idle') return;
+    this.hud.update(this.buildHudView());
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Safety listeners                                                       */
+  /* ---------------------------------------------------------------------- */
+
+  private isLockedPhase(): boolean {
+    return this.phase === 'active' || this.phase === 'paused';
+  }
+
+  private isWithinLockedTarget(node: Node): boolean {
+    const locked = this.lockedTarget;
+    if (!locked) return false;
+    return node === locked || locked.contains(node);
+  }
+
+  private attachSafetyListeners(): void {
+    if (this.listenersAttached) return;
+    this.listenersAttached = true;
+    window.addEventListener('focusin', this.onFocusIn, true);
+    window.addEventListener('focusout', this.onFocusOut, true);
+    window.addEventListener('keydown', this.onKeyDown, true);
+    window.addEventListener('pagehide', this.onPageHide, true);
+    window.addEventListener('beforeunload', this.onBeforeUnload, true);
+    document.addEventListener('selectionchange', this.onSelectionChange, true);
+    document.addEventListener('input', this.onInput, true);
+    document.addEventListener('visibilitychange', this.onVisibilityChange, true);
+    if (typeof MutationObserver === 'function') {
+      this.observer = new MutationObserver(() => {
+        if (!this.isLockedPhase() || !this.lockedTarget) return;
+        if (!this.lockedTarget.isConnected) {
+          this.abortSession('target-gone', 'The locked field was removed from the page.');
+        }
+      });
+      const root = document.documentElement ?? document;
+      this.observer.observe(root, { childList: true, subtree: true });
+    }
+  }
+
+  private cleanupSafetyListeners(): void {
+    if (!this.listenersAttached) return;
+    this.listenersAttached = false;
+    window.removeEventListener('focusin', this.onFocusIn, true);
+    window.removeEventListener('focusout', this.onFocusOut, true);
+    window.removeEventListener('keydown', this.onKeyDown, true);
+    window.removeEventListener('pagehide', this.onPageHide, true);
+    window.removeEventListener('beforeunload', this.onBeforeUnload, true);
+    document.removeEventListener('selectionchange', this.onSelectionChange, true);
+    document.removeEventListener('input', this.onInput, true);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange, true);
+    if (this.observer) {
+      this.observer.disconnect();
+      this.observer = null;
+    }
+  }
+
+  private onFocusIn = (event: FocusEvent): void => {
+    if (!this.isLockedPhase() || !this.lockedTarget) return;
+    if (this.hud.containsEvent(event)) return; // HUD internal focus events are ignored
+    if (!this.lockedTarget.isConnected) {
+      this.abortSession('target-gone', 'The locked field was removed from the page.');
+      return;
+    }
+    const target = event.target as Node | null;
+    if (target && this.isWithinLockedTarget(target)) return;
+    this.abortSession('focus-change', 'Focus moved away from the locked field.');
+  };
+
+  private onFocusOut = (event: FocusEvent): void => {
+    if (!this.isLockedPhase() || !this.lockedTarget) return;
+    if (this.hud.containsEvent(event)) return;
+    if (!this.lockedTarget.isConnected) {
+      this.abortSession('target-gone', 'The locked field was removed from the page.');
+      return;
+    }
+    const target = event.target as Node | null;
+    if (!target || !this.isWithinLockedTarget(target)) return;
+    const related = event.relatedTarget as Node | null;
+    if (related && (this.hud.containsNode(related) || this.isWithinLockedTarget(related))) return;
+    // Window blur (e.g. clicking the side panel) keeps activeElement on the
+    // locked field: that is not a DOM focus change and must not abort.
+    if (document.activeElement === this.lockedTarget) return;
+    this.abortSession('focus-change', 'Focus moved away from the locked field.');
+  };
+
+  private onSelectionChange = (): void => {
+    if (!this.isLockedPhase()) return;
+    const adapter = this.adapter;
+    const expected = this.expected;
+    const target = this.lockedTarget;
+    if (!adapter || !expected || !target) return;
+    if (!target.isConnected) {
+      this.abortSession('target-gone', 'The locked field was removed from the page.');
+      return;
+    }
+    if (document.activeElement !== target) {
+      this.abortSession('focus-change', 'Focus moved away from the locked field.');
+      return;
+    }
+    const failure = adapter.verify(expected);
+    if (failure) this.abortSession(failure.reasonCode, failure.message);
+  };
+
+  private onInput = (event: Event): void => {
+    if (this.applying || !this.isLockedPhase()) return;
+    if (this.hud.containsEvent(event)) return;
+    const target = event.target as Node | null;
+    if (!target || !this.isWithinLockedTarget(target)) return;
+    this.abortSession('input-detected', 'Unexpected input detected in the locked field.');
+  };
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.isLockedPhase()) return;
+    if (event.isTrusted !== true) return; // synthetic key events are not physical input
+    if (this.hud.containsEvent(event)) return; // allow keyboard use of HUD buttons
+    if (!isAbortingKeydown(event)) return;
+    this.abortSession('input-detected', 'Keyboard input detected');
+  };
+
+  private onVisibilityChange = (): void => {
+    if (!isRunningPhase(this.phase)) return;
+    if (document.visibilityState === 'hidden' || document.hidden === true) {
+      this.abortSession('visibility-hidden', 'The page became hidden.');
+    }
+  };
+
+  private onPageHide = (): void => {
+    if (!isRunningPhase(this.phase)) return;
+    this.abortSession('navigation', 'The page is navigating away.');
+  };
+
+  private onBeforeUnload = (): void => {
+    if (!isRunningPhase(this.phase)) return;
+    this.abortSession('navigation', 'The page is navigating away.');
+  };
+}

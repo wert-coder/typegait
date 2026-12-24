@@ -160,6 +160,38 @@ describe('target validation and labels', () => {
     expect(rejection.reasonCode).toBe('target-readonly');
   });
 
+  it('rejects aria-disabled fields and reports them as non-editable at runtime', () => {
+    const input = addInput();
+    input.setAttribute('aria-disabled', 'true');
+    let rejection = expectRejection(() => createFieldAdapter(input));
+    expect(rejection.reasonCode).toBe('target-readonly');
+    expect(rejection.message).toMatch(/disabled/i);
+
+    const textarea = addTextarea();
+    textarea.setAttribute('aria-disabled', 'true');
+    rejection = expectRejection(() => createFieldAdapter(textarea));
+    expect(rejection.reasonCode).toBe('target-readonly');
+
+    const editable = addContentEditable({ text: 'hi' });
+    editable.setAttribute('aria-disabled', 'true');
+    rejection = expectRejection(() => createFieldAdapter(editable));
+    expect(rejection.reasonCode).toBe('target-readonly');
+
+    const runtimeInput = addInput();
+    const adapter = createFieldAdapter(runtimeInput);
+    runtimeInput.setAttribute('aria-disabled', 'true');
+    expect(adapter.checkEditable()?.reasonCode).toBe('target-readonly');
+
+    const runtimeEditable = addContentEditable({ text: 'hi' });
+    const ceAdapter = createFieldAdapter(runtimeEditable);
+    runtimeEditable.setAttribute('aria-disabled', 'true');
+    expect(ceAdapter.checkEditable()?.reasonCode).toBe('target-readonly');
+
+    const allowed = addInput();
+    allowed.setAttribute('aria-disabled', 'false');
+    expect(createFieldAdapter(allowed).kind).toBe('input');
+  });
+
   it('rejects non-editable elements, buttons, selects and body', () => {
     for (const tag of ['div', 'span', 'button', 'select', 'a'] as const) {
       const el = document.createElement(tag);

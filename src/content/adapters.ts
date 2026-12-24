@@ -10,6 +10,7 @@ import {
   hasUnsupportedEditableMarkup,
   isContentEditableElement,
   isEditingHost,
+  isAriaDisabled,
   isInputElement,
   isTextAreaElement,
   lastAtomLength,
@@ -101,7 +102,7 @@ export class InputLikeAdapter implements FieldAdapter {
   }
 
   checkEditable(): GuardFailure | null {
-    if (this.el.disabled) {
+    if (this.el.disabled || isAriaDisabled(this.el)) {
       return { reasonCode: 'target-readonly', message: 'The locked field was disabled.' };
     }
     if (this.el.readOnly) {
@@ -296,6 +297,9 @@ export class ContentEditableAdapter implements FieldAdapter {
     if (!isContentEditableElement(this.el)) {
       return { reasonCode: 'target-readonly', message: 'The locked field is no longer editable.' };
     }
+    if (isAriaDisabled(this.el)) {
+      return { reasonCode: 'target-readonly', message: 'The locked field was disabled.' };
+    }
     const parent = this.el.parentElement;
     if (parent && isContentEditableElement(parent)) {
       return { reasonCode: 'lock-lost', message: 'The locked field is no longer a plain editable root.' };
@@ -456,16 +460,23 @@ export function createFieldAdapter(el: Element): FieldAdapter {
         `Unsupported input type "${type}". Typegait supports text, search, email, url, and tel inputs, textareas, and plain contenteditable fields.`,
       );
     }
-    if (el.disabled) throw new TargetRejection('target-readonly', 'The selected field is disabled.');
+    if (el.disabled || isAriaDisabled(el)) {
+      throw new TargetRejection('target-readonly', 'The selected field is disabled.');
+    }
     if (el.readOnly) throw new TargetRejection('target-readonly', 'The selected field is read-only.');
     return new InputLikeAdapter(el, 'input', type);
   }
   if (isTextAreaElement(el)) {
-    if (el.disabled) throw new TargetRejection('target-readonly', 'The selected field is disabled.');
+    if (el.disabled || isAriaDisabled(el)) {
+      throw new TargetRejection('target-readonly', 'The selected field is disabled.');
+    }
     if (el.readOnly) throw new TargetRejection('target-readonly', 'The selected field is read-only.');
     return new InputLikeAdapter(el, 'textarea', null);
   }
   if (el instanceof HTMLElement && isContentEditableElement(el)) {
+    if (isAriaDisabled(el)) {
+      throw new TargetRejection('target-readonly', 'The selected field is disabled.');
+    }
     if (!isEditingHost(el)) {
       throw new TargetRejection(
         'unsupported-target',

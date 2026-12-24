@@ -833,6 +833,21 @@ describe('target capture and plan preflight errors', () => {
     expect(controller.getPhase()).toBe('error');
   });
 
+  it('errors with unsupported-target for a hidden field at capture without edits', async () => {
+    const input = focusedInput({ value: 'keep' });
+    input.style.display = 'none';
+    expect(document.activeElement).toBe(input);
+    arm([typeOp('a', 50)], { countdownMs: 0, sessionId: 'err-hidden' });
+    await finishCountdown();
+    expectErrorState({
+      reasonCode: 'unsupported-target',
+      message: 'The selected field is hidden or not rendered.',
+    });
+    expect(input.value).toBe('keep');
+    await expectQuiet(1000, countMessages());
+    expect(input.value).toBe('keep');
+  });
+
   it('errors with unsupported-target for password fields without touching them', async () => {
     const password = addInput({ type: 'password', value: 'hunter2' });
     password.setSelectionRange(7, 7);

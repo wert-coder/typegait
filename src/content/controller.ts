@@ -346,6 +346,9 @@ export class ContentController {
       if (this.isHudNode(anchor)) {
         throw new TargetRejection('unsupported-target', 'Fields inside the Typegait HUD cannot be locked.');
       }
+      if (!isElementVisible(anchor)) {
+        throw new TargetRejection('unsupported-target', 'The selected field is hidden or not rendered.');
+      }
       const adapter = createFieldAdapter(anchor);
       const initial = adapter.capture();
       adapter.preflight(this.plan as Plan);

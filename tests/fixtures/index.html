@@ -20,7 +20,8 @@
       }
       input,
       textarea,
-      #target-ce {
+      #target-ce,
+      #noneditable {
         box-sizing: border-box;
         width: 100%;
         padding: 8px;
@@ -56,6 +57,21 @@
     <div class="field">
       <label for="target-ce">Target contenteditable</label>
       <div id="target-ce" contenteditable="true" role="textbox" aria-label="Target contenteditable"></div>
+    </div>
+
+    <div class="field">
+      <label for="password-input">Password input</label>
+      <input id="password-input" type="password" autocomplete="off" spellcheck="false" />
+    </div>
+
+    <div class="field">
+      <label for="target-number">Target number</label>
+      <input id="target-number" type="number" autocomplete="off" spellcheck="false" />
+    </div>
+
+    <div class="field">
+      <label id="noneditable-label">Non-editable element</label>
+      <div id="noneditable" tabindex="0" aria-labelledby="noneditable-label">Not editable</div>
     </div>
   </body>
 </html>

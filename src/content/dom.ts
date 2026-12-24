@@ -105,6 +105,12 @@ export function isContentEditableElement(el: Element): boolean {
   return false;
 }
 
+/** True when the element explicitly declares itself disabled to assistive tech. */
+export function isAriaDisabled(el: Element): boolean {
+  const value = el.getAttribute('aria-disabled');
+  return typeof value === 'string' && value.trim().toLowerCase() === 'true';
+}
+
 /** The element is the editing host itself (not nested inside another editable). */
 export function isEditingHost(el: HTMLElement): boolean {
   if (!isContentEditableElement(el)) return false;

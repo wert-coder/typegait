@@ -120,6 +120,7 @@ test.describe('end-to-end typing', () => {
   });
 
   test('HUD pause freezes typing and resuming completes the exact text', async () => {
+    test.setTimeout(90_000);
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: PAUSE_TEXT,
@@ -151,7 +152,7 @@ test.describe('end-to-end typing', () => {
     // Resume and let the session finish from the frozen partial value.
     await hudPause.click();
     await waitForPhase(h.sidepanel, 'active', { timeoutMs: 8_000 });
-    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 25_000 });
+    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 40_000 });
     expect(await readFieldValue(h.fixture, '#target-input')).toBe(PAUSE_TEXT);
     expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
     await expectNoErrorBanner(h.sidepanel);

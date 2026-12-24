@@ -1,7 +1,7 @@
 # Typegait Architecture
 
 **Status date:** 2026-12-24
-**Implementation status:** v0.1.0 is in progress. This document describes the architecture the parallel implementation is being built against, checked against the code that has landed so far (core modules, content adapters/scheduler/HUD, background worker, manifest, build script). The side panel UI, content controller entry, and end-to-end verification are still being completed. Only `docs/CONTRACTS.md`, `src/core/types.ts`, and `src/shared/messages.ts` are frozen; internal interfaces not named there are design intent and may still be adjusted.
+**Implementation status:** v0.1.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md). This document describes the architecture as implemented (core modules, content adapters/scheduler/HUD/controller, side panel UI, background worker, manifest, build and package scripts) and checked against the code. Verification coverage is summarized in section 13 and scoped in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 Related documents: [CONTRACTS.md](CONTRACTS.md), [PLAN.md](PLAN.md), [SAFETY.md](SAFETY.md), [COMPATIBILITY.md](COMPATIBILITY.md), ADRs under [ADR/](ADR/).
 
@@ -28,11 +28,11 @@ Design tenets:
 | --- | --- | --- |
 | `src/core/` | Side panel bundle and tests (pure library) | Input normalization and limits; text stats; timing validation and defaults; profile presets; deterministic event generation (mistakes, rewinds, pauses); timing solver for `wpm` and `duration` modes; pin and toggle handling; `replayPlan`; `validatePlan`; public exports frozen in `CONTRACTS.md`. No DOM, clocks, timers, `Math.random`, or Chrome APIs. |
 | `src/shared/` | All contexts | Message unions, `SessionPhase`, `AbortReasonCode`, `SessionState`, `SessionMetrics`, `PingResponse`, `SESSION_STORAGE_KEY`, `ActiveSessionRecord`. Frozen in `src/shared/messages.ts`. |
-| `src/sidepanel/` | Extension page (side panel) | Preact UI and state. Text input, seed, profile presets, mode switch (`wpm`/`duration`), all timing and advanced controls, live preview via the core, warnings and error banner, timeline event toggles and pause pins/reset, summary stats, transport buttons, live speed trim, status display. Resolves the active tab, ensures the content script is injected, sends `TG_ARM`, `TG_TOGGLE_PAUSE`, `TG_ABORT`, `TG_SET_SPEED`, `TG_PING`, and handles `TG_STATE` and `TG_EXTERNAL_ABORT`. Bundled to `dist/sidepanel.js`; `src/sidepanel/index.html` references `./sidepanel.css` and `./sidepanel.js`. |
-| `src/content/` | Page (isolated world), injected by `chrome.scripting.executeScript` | Idempotent bootstrap (ping/guard flag); HUD in an open shadow root on host `#typegait-hud-host`; session controller state machine; countdown and atomic capture; target eligibility and exact-field lock; guard listeners and pre/post-wait checks; DOM adapters for input types text/search/email/url/tel, textarea, plain contenteditable; scheduler with pause/resume and live speed trim; post-edit read-back verification; terminal cleanup; `TG_STATE` reporting. |
+| `src/sidepanel/` | Extension page (side panel) | Preact UI and state. Text input, seed, profile presets, mode switch (`wpm`/`duration`), all timing and advanced controls, live preview via the core, warnings and error banner, timeline event toggles and pause pins/reset, summary stats, transport buttons, live speed trim, status display. Resolves the active tab, ensures the content script is injected, sends `TG_ARM`, `TG_TOGGLE_PAUSE`, `TG_ABORT`, `TG_SET_SPEED`, `TG_PING`, and `TG_DISMISS_HUD`, and handles `TG_STATE` and `TG_EXTERNAL_ABORT`. Bundled to `dist/sidepanel.js`; `src/sidepanel/index.html` references `./sidepanel.css` and `./sidepanel.js`. |
+| `src/content/` | Page (isolated world), injected by `chrome.scripting.executeScript` | Idempotent bootstrap (ping/guard flag); HUD in an open shadow root on host `#typegait-hud-host`; session controller state machine; countdown and atomic capture; target eligibility and exact-field lock; guard listeners and pre/post-wait checks; DOM adapters that snapshot existing content and caret (email value-only with `UNKNOWN_CARET = -1`), insert typed text at the locked caret, and verify the whole field (`prefix + typedSegment + suffix`) for input types text/search/email/url/tel, textarea, and plain inline single-line contenteditable; scheduler with pause/resume and live speed trim; post-edit read-back verification; terminal cleanup; `TG_STATE` reporting. |
 | `src/background/` | MV3 service worker | Configures `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })` so clicking the action opens the side panel. Routes keyboard commands to the active tab: `toggle-pause` to `TG_TOGGLE_PAUSE`, `abort-session` to `TG_ABORT` with a reason string. Consumes `TG_STATE`: keeps an authoritative in-memory `ActiveSessionRecord` and a JSON-encoded copy under `typegait.activeSession` in `chrome.storage.session` while the phase is `countdown`, `active`, or `paused`; clears it on terminal phases. Restores the stored record after a worker restart. On active tab change, session tab removal, session tab load, or window focus change/loss, hard-aborts the session: `TG_ABORT` with `external: true` and a reason string to the locked tab when it still exists, and broadcasts `TG_EXTERNAL_ABORT` to extension pages. Serializes lifecycle events through a queue. No network, no page DOM, no page content. |
 | `scripts/` | Node.js build tooling | `scripts/build.mjs` bundles the three entry points with esbuild and copies static assets to `dist/`; `scripts/package.mjs` builds a zip under `release/` from `dist/`; `scripts/make-icons.mjs` generates the PNG icons referenced by the manifest. |
-| `tests/` | Vitest / Playwright | Unit, property, jsdom adapter/controller, side panel, background, and Chromium extension end-to-end tests. In progress; see section 13. |
+| `tests/` | Vitest / Playwright | Core unit/property, jsdom adapter/controller/HUD/scheduler, mocked-background supervisor, and Chromium extension end-to-end tests. Local results and scope are in [DEVLOG.md](DEVLOG.md) and section 13. |
 
 ## 3. Data flow
 
@@ -98,7 +98,9 @@ User            Side panel           Background SW          Content script      
  |  click target field in page ------------------------------->   | focus moves freely  |
  |                 |                       |                      | countdown reaches 0 |
  |                 |                       |                      | capture activeElement,
+ |                 |                       |                      | snapshot value+caret,
  |                 |                       |                      | validate eligibility,
+ |                 |                       |                      | (reject -> TG_STATE(error, reasonCode))
  |                 |                       |                      | lock exact element  |
  |                 |<-- TG_STATE(active) ------(also broadcast to background)----------|
  |                 |                       |                      | for each op:        |
@@ -134,9 +136,9 @@ Defined in `src/shared/messages.ts`. All messages are typed unions carried over 
 | --- | --- | --- | --- |
 | `TG_ARM` | Side panel -> content script | `{ type: 'TG_ARM', plan: Plan, countdownMs: number, sessionId: string }` | Starts a new session with the validated plan, countdown, and session id. |
 | `TG_TOGGLE_PAUSE` | Side panel -> content script; background -> content script (active tab, from the toggle-pause command) | `{ type: 'TG_TOGGLE_PAUSE' }` | Pauses active typing or resumes paused typing with remaining delay preserved. |
-| `TG_ABORT` | Side panel -> content script; background -> content script (active tab for commands, locked tab for supervisor aborts) | `{ type: 'TG_ABORT', reason?: string, external?: boolean }` | Aborts the current session. HUD Stop and Stop & Release use `user`; the abort shortcut is forwarded by the background worker with a reason string; supervisor aborts set `external: true` with a descriptive reason. |
+| `TG_ABORT` | Side panel -> content script; background -> content script (active tab for commands, locked tab for supervisor aborts) | `{ type: 'TG_ABORT', reason?: string, external?: boolean }` | Aborts the current session. HUD Stop and Stop & Release end with `user`; the abort shortcut is forwarded by the background worker with reason `Emergency shortcut`, mapped by the content controller to `external`; supervisor aborts set `external: true` with a descriptive reason. |
 | `TG_SET_SPEED` | Side panel -> content script | `{ type: 'TG_SET_SPEED', factor: number }` | Live speed trim (0.5x-2.0x in the UI) for remaining unpinned ops. |
-| `TG_DISMISS_HUD` | Side panel -> content script | `{ type: 'TG_DISMISS_HUD' }` | Dismisses the HUD. Defined in `messages.ts`; not listed in the side panel contract's send list. |
+| `TG_DISMISS_HUD` | Side panel -> content script | `{ type: 'TG_DISMISS_HUD' }` | Dismisses the HUD in terminal or idle phase. Listed among the side panel's sends in `CONTRACTS.md`; the content controller handles it. |
 | `TG_PING` | Side panel -> content script | `{ type: 'TG_PING' }` | Checks whether the content script is already injected and responsive. Reply is `PingResponse`: `{ ok: true, ready: true, phase: SessionPhase | 'idle' }`. |
 | `TG_STATE` | Content script -> side panel, background worker, and extension pages | `{ type: 'TG_STATE', state: SessionState }` | Throttled progress during active typing; immediate on phase changes and terminal states. The side panel renders it; the background worker registers or clears the active session record from it. |
 | `TG_EXTERNAL_ABORT` | Background -> extension pages | `{ type: 'TG_EXTERNAL_ABORT', tabId: number, sessionId?: string, reason: string }` | Broadcast when the background worker aborts a registered session on tab or window changes, and when the session tab is removed (where no tab message can be delivered). |
@@ -149,7 +151,7 @@ Type unions:
 
 `SessionState` fields: `sessionId`, `phase`, `planOpCount`, `currentOpIndex` (index of the next op; equals `planOpCount` when finished), `countdownRemainingMs?`, `targetLabel?`, `lockLevel?` (`'exact-field'`), `speedFactor`, `elapsedMs`, `message?`, `reasonCode?`, `metrics?` (`mistakesCorrected`, `backspaces`, `typedOps`), `updatedAt`.
 
-`reason` in `TG_ABORT` and `TG_EXTERNAL_ABORT` is a free-form string; `SessionState.reasonCode` is the typed `AbortReasonCode`. The content controller maps user, command, and supervisor aborts to reason codes. That mapping is not frozen in `messages.ts` (see [PLAN.md section 14](PLAN.md#14-open-contract-follow-ups)).
+`reason` in `TG_ABORT` and `TG_EXTERNAL_ABORT` is a free-form string; `SessionState.reasonCode` is the typed `AbortReasonCode`. The content controller's `mapAbortMessage` maps an empty reason to `user` (or `external` when `external: true`); exact `user` to `user`; exact or patterned tab/window strings to `tab-or-window-changed`; reasons containing `navigat` to `navigation`; `visibility-hidden` or reasons containing `hidden` to `visibility-hidden`; `timeout` to `timeout`; `external`, `Emergency shortcut`, `emergency`, or `external: true` to `external`; and anything else to `user`. That mapping is not frozen in `messages.ts` or `CONTRACTS.md` (see [PLAN.md section 14](PLAN.md#14-open-contract-follow-ups)).
 
 `targetLabel` is a generic type label (for example `input[type=text]`, `textarea`, `contenteditable`) and never contains field content. Timeline `HumanEvent.label` values never contain page data.
 
@@ -160,17 +162,19 @@ Type unions:
 | From | Event | To | Notes |
 | --- | --- | --- | --- |
 | `idle` | `TG_ARM` received | `countdown` | Validates message shape and plan prerequisites; starts countdown timer; shows HUD. |
-| `countdown` | Countdown reaches zero and capture succeeds | `active` | Locks exact target; arms guards; schedules first op. |
-| `countdown` | Capture rejected: password, unsupported type/element, nested or unverifiable `contenteditable`, newline-incompatible plan (`unsupported-target`); disabled/read-only (`target-readonly`); non-collapsed or unverifiable selection (`selection-moved`) | `aborted` | No edits. A non-empty target must be rejected by the capture gate as well; see [PLAN.md section 14](PLAN.md#14-open-contract-follow-ups). |
-| `countdown` | Abort (user, guard, supervisor, internal) | `aborted` or `error` | Terminal; cleanup. |
+| `countdown` | Countdown reaches zero and capture/preflight succeed | `active` | Snapshots existing content and locked caret (email: value only, `UNKNOWN_CARET = -1`); existing content is allowed and preserved. Locks exact target; arms guards; schedules first op. |
+| `countdown` | Capture or preflight rejected: no focused editable field, password, unsupported type/element, nested/rich/multiline `contenteditable`, newline-incompatible plan, or `maxLength` overflow (`unsupported-target`); disabled/read-only (`target-readonly`); non-collapsed or unverifiable selection (`selection-moved`) | `error` | Terminal; zero edits; `reasonCode` is the rejection code (`error` with message `Could not lock the selected field.` for an unexpected capture exception); HUD shows `Error: ...`. |
+| `countdown` | User, visibility, navigation, or supervisor abort before capture | `aborted` | Terminal; cleanup. |
 | `active` | `TG_TOGGLE_PAUSE` or pause command | `paused` | Freezes remaining delay of the current wait; guards stay active. |
 | `paused` | `TG_TOGGLE_PAUSE` or pause command | `active` | Continues remaining delay; does not reset it. |
-| `active` | Guard or verification failure | `aborted` or `error` | Terminal; includes `reasonCode`; no auto-resume or retry. |
+| `active` | Guard or verification failure | `aborted` | Terminal; includes `reasonCode`; no auto-resume or retry. |
 | `active` | `TG_ABORT` or supervisor abort | `aborted` | Terminal; `user`, `external`, or mapped supervisor reason. |
-| `active` | All ops finished and final verification passes | `completed` | Terminal; field content equals `plan.text` exactly. |
-| `active` | Final verification fails | `aborted` | `reasonCode: 'verification-failed'`. |
-| `paused` | Abort, guard, or supervisor event | `aborted` or `error` | Terminal; guards remain armed while paused. |
+| `active` | All ops finished and final verification passes | `completed` | Terminal; whole field equals expected `prefix + typedSegment + suffix` and typed segment equals `plan.text`; for an empty field, field content equals `plan.text` exactly. |
+| `active` | Final verification fails | `aborted` | `reasonCode: 'verification-failed'` (or `selection-moved` on caret drift). |
+| `paused` | Abort, guard, or supervisor event | `aborted` | Terminal; guards remain armed while paused. |
 | `completed` / `aborted` / `error` | New `TG_ARM` with a new `sessionId` | `countdown` | Re-arm is explicit and user-initiated only. |
+
+Capture/preflight rejection uses phase `error` with zero edits. Runtime aborts after lock (including user, guard, supervisor, verification, and unexpected runtime failures) use phase `aborted`, with `reasonCode: 'error'` for an unexpected exception. Successful completion uses `completed`.
 
 `TG_SET_SPEED` does not change phase. It is accepted during `countdown`, `active`, and `paused` (per contract), updates `SessionState.speedFactor`, and scales only delays that have not yet elapsed: the remaining portion of the current unpinned wait and all later unpinned waits. Pinned waits are tracked in real time and never scaled. Pausing the countdown itself is not specified in `CONTRACTS.md`.
 
@@ -200,25 +204,28 @@ Full rules: [CONTRACTS.md](CONTRACTS.md).
 
 | Adapter | Targets | Captured state | Verification | Newlines |
 | --- | --- | --- | --- | --- |
-| `InputLikeAdapter` (`input`) | `input` types `text`, `search`, `email`, `url`, `tel` | native `value` + caret (`selectionStart`/`selectionEnd`) | Full `value` equals expected string; selection is collapsed and `selectionStart` equals expected caret; text mismatch reports `verification-failed`, caret drift `selection-moved`. | `preflight` rejects a plan containing line breaks with `unsupported-target`. |
-| `InputLikeAdapter` (`textarea`) | `textarea` | same | same | Supported (LF). |
-| `ContentEditableAdapter` | Plain editing-host `contenteditable` | `textContent` + DOM selection offset | `textContent` equals expected single-line string and the DOM selection is inside, collapsed, at the expected offset. | `preflight` rejects line breaks with `unsupported-target`. |
+| `InputLikeAdapter` (`input`, except email) | `input` types `text`, `search`, `url`, `tel` | native `value` + collapsed caret (`selectionStart`/`selectionEnd`) | Full `value` equals the expected state (`prefix + typedSegment + suffix`); selection is collapsed and `selectionStart` equals the expected caret; text mismatch reports `verification-failed`, caret drift `selection-moved`. | `preflight` rejects a plan containing line breaks with `unsupported-target`. |
+| `InputLikeAdapter` (`input[type=email]`) | `input[type=email]` | native `value` + `UNKNOWN_CARET = -1` (no selection API in Chromium) | Full `value` equals the expected state; caret is not checked; each native edit must be exactly one atom inserted (`isAtomInsertion`) or one grapheme deleted (`isSingleAtomDeletion`), otherwise `verification-failed`. | `preflight` rejects line breaks with `unsupported-target`. |
+| `InputLikeAdapter` (`textarea`) | `textarea` | native `value` + collapsed caret | Same as non-email input, with LF newlines included in the expected value. | Supported (LF); newline typing skips the native command and uses the verified fallback. |
+| `ContentEditableAdapter` | Plain inline editing-host `contenteditable` | `textContent` + DOM selection offset relative to the root | `textContent` equals the expected single-line state (`prefix + typedSegment + suffix`) and the DOM selection is inside, collapsed, at the expected offset. | `preflight` rejects line breaks with `unsupported-target`. |
 
 Capture behavior in the adapters:
 
-- `createFieldAdapter` maps password inputs, unsupported input types, non-editable elements, and nested `contenteditable` regions to `TargetRejection('unsupported-target', ...)`; disabled or read-only fields to `target-readonly`; non-collapsed or unreadable selections to `selection-moved`.
-- `ContentEditableAdapter.capture()` also rejects content whose measured editable text differs from `textContent` (unverifiable structure) with `unsupported-target`.
-- `preflight()` rejects a final length that exceeds the element's `maxLength` (`unsupported-target`) and rejects line breaks in single-line adapters.
-- `capture()` reads an existing value or text into `FieldState` and does not itself reject a non-empty field. The session controller/capture gate must reject non-empty targets before locking for the exact-replay invariant to hold (open item, [PLAN.md section 14](PLAN.md#14-open-contract-follow-ups)).
+- `createFieldAdapter` rejects password inputs, unsupported input types, non-editable elements, and nested `contenteditable` regions with `unsupported-target`; disabled or read-only fields with `target-readonly`.
+- For normal inputs and textareas, `capture()` requires readable `selectionStart`/`selectionEnd` values and a collapsed selection (`selectionStart === selectionEnd`); a non-collapsed selection rejects with `selection-moved`, and unreadable selection endpoints reject with `unsupported-target`.
+- Email inputs skip the selection API entirely: `capture()` returns the full value with `caret: UNKNOWN_CARET (-1)`.
+- `ContentEditableAdapter.capture()` requires the selection to be inside the root and collapsed with an offset in `[0, text.length]` (`selection-moved` otherwise). It rejects content with unsupported markup (`br`, blocks, non-inline elements, nested editables) or whose measured editable text differs from `textContent` with `unsupported-target`.
+- `preflight()` rejects line breaks in single-line inputs and `contenteditable` (`unsupported-target`) and, for normal inputs and textareas, rejects a final length above `maxLength` using the existing value length plus the net characters added by the plan (`type` lengths minus `backspace` counts), also with `unsupported-target`.
+- `capture()` snapshots the existing content and locked caret as `FieldState`. Existing content is allowed and preserved; no non-empty-field rejection exists. The expected state starts from that snapshot and evolves as `prefix + typedSegment + suffix`, where `prefix` and `suffix` are the captured content before and after the locked caret.
 
-How one edit is applied (`type` appends one atom, `backspace` deletes one atom):
+How one edit is applied (`type` inserts one atom at the expected caret; `backspace` deletes one preceding typed atom):
 
-1. Confirm the field and selection still match the expected state; otherwise fail with `verification-failed`.
-2. Preferred step: native editing command (`document.execCommand('insertText', false, atom)` or `document.execCommand('delete')`), which lets the browser apply the edit and emit its normal input events.
-3. If the native command left the field unchanged, fallback: for input/textarea, `setRangeText` plus selection update, then dispatch an `InputEvent` (`insertText` or `deleteContentBackward`); for contenteditable, a `Range` insertion or deletion with the selection collapsed after it, then dispatch an `InputEvent`.
-4. Read back the complete value or text and selection after every attempt. If it equals the expected state, report success. If the page modified or rejected the edit, or the fallback still does not match, fail with `verification-failed`.
+1. Confirm the live field still matches the expected state before editing: full value and collapsed selection for normal inputs and textareas, `textContent` and selection for `contenteditable`, full value only for email. Otherwise fail with `verification-failed`.
+2. Preferred step: native editing command (`document.execCommand('insertText', false, atom)` or `document.execCommand('delete')`). Email inputs use this native step only, with no fallback. Newline typing in `textarea` skips the native command and goes straight to the verified fallback.
+3. Fallback only if the native command left the field unchanged: for normal inputs and textareas, `setRangeText` plus selection update and an `InputEvent` (`insertText` or `deleteContentBackward`); for `contenteditable`, a `Range` insertion or deletion with the selection collapsed appropriately and an `InputEvent`. If the native command changed the field to an unexpected state, fail without a fallback.
+4. Read back the complete value or text and selection after every attempt. If it equals the expected state, report success; otherwise fail with `verification-failed`. Email inputs also require the structural single-atom insertion/deletion result above.
 
-Adapters never overwrite a mismatch, never clear existing content, and make at most the native-then-fallback attempt inside one op. The controller treats any failure as a hard abort. Limits and guarantees: [SAFETY.md](SAFETY.md); target matrix: [COMPATIBILITY.md](COMPATIBILITY.md).
+Adapters never overwrite a mismatch, never clear existing content, and make at most one native-then-fallback attempt inside a normal op (native-only for email). The controller treats any failure as a hard abort. Limits and guarantees: [SAFETY.md](SAFETY.md); target matrix: [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## 9. Build output
 
@@ -234,7 +241,7 @@ Adapters never overwrite a mismatch, never clear existing content, and make at m
 | `dist/manifest.json` | Copied from `public/manifest.json` after preflight validation (MV3, version, background, side panel path, icons). |
 | `dist/icons/icon16.png`, `icon32.png`, `icon48.png`, `icon128.png` | Copied from `public/icons/` (generated by `scripts/make-icons.mjs`). |
 
-- `dist/` is the load-unpacked directory. Build entries are still landing as of this writing; the table reflects the current build script.
+- `dist/` is the load-unpacked directory. `node scripts/build.mjs` produces the artifacts in the table; generated outputs are gitignored.
 - `scripts/package.mjs` creates a zip under `release/` from `dist/` (`npm run package` runs build first).
 - `npm run verify` runs `typecheck`, unit tests, and `build`. `npm run test:e2e` runs `build` and then Playwright.
 
@@ -287,10 +294,10 @@ The background worker keeps the parsed record in memory as the authoritative ses
 | Layer | Tooling | Coverage |
 | --- | --- | --- |
 | Core unit/property | Vitest | Normalization, limits, determinism, event toggle stability, pins, solver feasibility, replay/validation, Unicode/grapheme boundaries. |
-| Adapter/controller | Vitest + jsdom + fake timers | Eligibility, append/backspace/caret, countdown capture, every guard and abort code, pause/resume, speed trim, cleanup, HUD test ids, newline rejection. |
-| Side panel | Vitest + jsdom (or equivalent) | Editable controls, required test ids, previews, warnings, errors, timeline toggles/pins, live speed trim, message payloads, state rendering. |
+| Adapter/controller | Vitest + jsdom + fake timers | Eligibility matrix and capture/preflight `error` phase; append/backspace/caret and whole-field verification in input/textarea/contenteditable; existing-content preservation; email value-only native edits and structural checks; countdown capture; every guard and abort code; pause/resume; speed trim; cleanup; HUD test ids; newline and `maxLength` rejection. |
+| Side panel | Playwright E2E (no standalone UI unit suite in v0.1) | Timing Studio controls, required test ids, plan preview/summary, timeline toggles/pins, live speed trim, transport flow, status rendering, and message payloads exercised through the browser flow. |
 | Background | Vitest with mocked Chrome APIs | Action click, command routing, session record tracking, tab/window watchers, external abort broadcast, no content storage/network. |
-| End-to-end | Playwright + built unpacked extension in Chromium | Happy path exactness in input/textarea/contenteditable, password/unsupported rejection, kill switches, pause/resume, speed trim, HUD, storage/network checks. Pending. |
+| End-to-end | Playwright + built unpacked extension in Chromium | Smoke path; exact typing into a text input clean, with mistakes/rewinds, and around existing content at a mid-field caret; multiline textarea; plain contenteditable; HUD pause/resume and Stop; focus-change and tab-switch aborts; live speed trim via UI/HUD with reset; capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm. Adapter-level cases (email value-only, textarea/contenteditable existing content, `maxLength`, controlled-input behavior) and remaining background supervisor cases are covered by jsdom/unit/mocked-background suites; browser coverage of the remaining compatibility matrix is pending/manual. |
 | Parity vectors | Generated from core (future) | Deterministic input/request -> plan/replay/stats fixtures for any future Rust/WASM or native port. |
 
-Real-browser E2E verification is pending at the time of writing. Test files and fixtures are being added under `tests/`, but no test or build results are claimed in this document.
+Local verification on 2026-12-24: `npm run verify` passed (strict typecheck, 308 Vitest tests in 11 files, build); `npm run test:e2e` passed 14 Playwright tests against the built unpacked extension in Chromium; `npm run package` produced `release/typegait-0.1.0.zip`. Real-site compatibility beyond the fixtures remains best-effort and subject to the manual checks in [COMPATIBILITY.md](COMPATIBILITY.md).

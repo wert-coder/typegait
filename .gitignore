@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+release/
+*.zip
+*.crx
+*.pem
+
+# Test output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+*.trace.zip
+
+# Local tooling
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+npm-debug.log*
+.env
+.env.*
+!.env.example
+
+# Local evidence and scratch files
+scratch/
+tmp/
+*.local

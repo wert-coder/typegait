@@ -1,0 +1,119 @@
+import type { Plan } from '../core/types';
+
+export type SessionPhase =
+  | 'countdown'
+  | 'active'
+  | 'paused'
+  | 'completed'
+  | 'aborted'
+  | 'error';
+
+export type AbortReasonCode =
+  | 'user'
+  | 'lock-lost'
+  | 'focus-change'
+  | 'target-gone'
+  | 'target-readonly'
+  | 'selection-moved'
+  | 'navigation'
+  | 'visibility-hidden'
+  | 'input-detected'
+  | 'unsupported-target'
+  | 'verification-failed'
+  | 'tab-or-window-changed'
+  | 'timeout'
+  | 'error'
+  | 'external';
+
+export interface SessionMetrics {
+  mistakesCorrected: number;
+  backspaces: number;
+  typedOps: number;
+}
+
+export interface SessionState {
+  sessionId: string;
+  phase: SessionPhase;
+  planOpCount: number;
+  /** Index of the next op to execute (equals planOpCount once finished). */
+  currentOpIndex: number;
+  countdownRemainingMs?: number;
+  targetLabel?: string;
+  lockLevel?: 'exact-field';
+  speedFactor: number;
+  elapsedMs: number;
+  message?: string;
+  reasonCode?: AbortReasonCode;
+  metrics?: SessionMetrics;
+  updatedAt: number;
+}
+
+export interface StateMessage {
+  type: 'TG_STATE';
+  state: SessionState;
+}
+
+export interface ArmMessage {
+  type: 'TG_ARM';
+  plan: Plan;
+  countdownMs: number;
+  sessionId: string;
+}
+
+export interface TogglePauseMessage {
+  type: 'TG_TOGGLE_PAUSE';
+}
+
+export interface AbortMessage {
+  type: 'TG_ABORT';
+  reason?: string;
+  external?: boolean;
+}
+
+export interface SetSpeedMessage {
+  type: 'TG_SET_SPEED';
+  factor: number;
+}
+
+export interface DismissHudMessage {
+  type: 'TG_DISMISS_HUD';
+}
+
+export interface PingMessage {
+  type: 'TG_PING';
+}
+
+export interface ExternalAbortBroadcast {
+  type: 'TG_EXTERNAL_ABORT';
+  tabId: number;
+  sessionId?: string;
+  reason: string;
+}
+
+export type SidepanelToContentMessage =
+  | ArmMessage
+  | TogglePauseMessage
+  | AbortMessage
+  | SetSpeedMessage
+  | DismissHudMessage
+  | PingMessage;
+
+export type BackgroundToContentMessage =
+  | TogglePauseMessage
+  | AbortMessage;
+
+export type ExtensionBroadcastMessage = StateMessage | ExternalAbortBroadcast;
+
+export interface PingResponse {
+  ok: true;
+  ready: true;
+  phase: SessionPhase | 'idle';
+}
+
+export const SESSION_STORAGE_KEY = 'typegait.activeSession';
+
+export interface ActiveSessionRecord {
+  tabId: number;
+  windowId: number;
+  sessionId: string;
+}

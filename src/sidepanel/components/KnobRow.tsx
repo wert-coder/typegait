@@ -14,7 +14,7 @@ interface KnobRowProps {
   readoutTestId?: string;
 }
 
-/** Compact console-style numeric control: label on the left, value on the right. */
+/** Compact labeled numeric field used in the timing grid. */
 export function KnobRow({
   id,
   testId,
@@ -33,38 +33,36 @@ export function KnobRow({
   const describedBy = error ? `${id}-error` : `${id}-sub`;
   return (
     <div class={`knob${error ? ' has-error' : ''}`}>
-      <div class="knob__meta">
+      <div class="knob__head">
         <label class="knob__label" for={id}>
           {label}
         </label>
-        <span class="knob__sub" id={`${id}-sub`}>
-          {sub}
-        </span>
-      </div>
-      <div class="knob__side">
         {readout !== undefined && (
           <output class="knob__readout" data-testid={readoutTestId} for={id}>
             {readout}
           </output>
         )}
-        <input
-          id={id}
-          class="input input--num input--knob"
-          data-testid={testId}
-          type="number"
-          inputMode="decimal"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          disabled={disabled}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy}
-          onInput={(event) => onValue(event.currentTarget.value)}
-        />
       </div>
+      <input
+        id={id}
+        class="input input--num input--knob"
+        data-testid={testId}
+        type="number"
+        inputMode="decimal"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        onInput={(event) => onValue(event.currentTarget.value)}
+      />
+      <span class="knob__sub" id={`${id}-sub`}>
+        {sub}
+      </span>
       {error && (
-        <p class="field__error knob__error" id={`${id}-error`} role="alert">
+        <p class="field-error knob__error" id={`${id}-error`} role="alert">
           {error}
         </p>
       )}

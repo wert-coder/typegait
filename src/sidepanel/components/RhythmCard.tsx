@@ -1,6 +1,6 @@
 import { DEFAULT_TIMING, PROFILE_PRESETS } from '../../core';
 import type { Plan, ProfileId, TimingMode } from '../../core/types';
-import { clamp, formatClock, formatMultiplier, formatSecondsCompact } from '../lib/format';
+import { clamp, formatClock, formatInteger, formatMultiplier, formatSecondsCompact } from '../lib/format';
 import {
   COUNTDOWN_MAX_SEC,
   COUNTDOWN_MIN_SEC,
@@ -67,9 +67,32 @@ const ADVANCED_SINGLES: readonly SingleConfig[] = [
   { key: 'immediateCorrectionRatio', label: 'Immediate corrections', sub: '0–1 fixed at once', testId: 'immediate-ratio', min: 0, max: 1, step: 0.05 },
 ];
 
+/** Presets are listed from slowest to fastest so the fast end is obvious. */
+const ORDERED_PRESETS = [...PROFILE_PRESETS].sort((a, b) => a.timing.targetWpm - b.timing.targetWpm);
+
+/** Logarithmic slider mapping: slow speeds get as much travel as fast ones. */
+const SLIDER_STEPS = 1000;
+const WPM_SPAN_LOG = Math.log(WPM_MAX / WPM_MIN);
+
+function wpmToSlider(wpm: number): number {
+  if (!Number.isFinite(wpm)) return 0;
+  const safe = clamp(wpm, WPM_MIN, WPM_MAX);
+  return Math.round((Math.log(safe / WPM_MIN) / WPM_SPAN_LOG) * SLIDER_STEPS);
+}
+
+function sliderToWpm(position: number): number {
+  const ratio = clamp(position, 0, SLIDER_STEPS) / SLIDER_STEPS;
+  const raw = WPM_MIN * Math.exp(ratio * WPM_SPAN_LOG);
+  let rounded: number;
+  if (raw < 100) rounded = Math.round(raw);
+  else if (raw < 500) rounded = Math.round(raw / 5) * 5;
+  else rounded = Math.round(raw / 10) * 10;
+  return clamp(rounded, WPM_MIN, WPM_MAX);
+}
+
 function profileDescription(profileId: ProfileId): string {
   if (profileId === 'custom') {
-    return 'Custom timing — edits no longer follow a preset. Text and seed are untouched by profile changes.';
+    return 'Custom settings — pick a preset to start from a known pace.';
   }
   const preset = PROFILE_PRESETS.find((candidate) => candidate.id === profileId);
   return preset ? preset.description : DEFAULT_TIMING.mode === 'duration' ? 'Custom timing.' : 'Preset timing.';
@@ -89,13 +112,14 @@ export function RhythmCard({
   const { fieldErrors } = parsed;
 
   const wpmNumber = Number(draft.targetWpm);
-  const sliderWpm = draft.targetWpm.trim() !== '' && Number.isFinite(wpmNumber) ? clamp(wpmNumber, WPM_MIN, WPM_MAX) : 62;
+  const sliderWpm =
+    draft.targetWpm.trim() !== '' && Number.isFinite(wpmNumber) ? clamp(wpmNumber, WPM_MIN, WPM_MAX) : 62;
   const pauseNumber = Number(draft.pauseScale);
   const pauseReadout =
     draft.pauseScale.trim() !== '' && Number.isFinite(pauseNumber) ? formatMultiplier(pauseNumber) : '—';
 
   // Duration helper: formatted equivalent + feasible range for the current text.
-  let durationHelper = 'Format mm:ss (like 01:30) or plain seconds.';
+  let durationHelper = 'Use mm:ss (like 01:30) or plain seconds.';
   if (parsed.validDurationMs !== null) {
     const ms = parsed.validDurationMs;
     durationHelper = `= ${formatClock(ms)} (${formatSecondsCompact(ms / 1000)}s), excluding countdown.`;
@@ -106,117 +130,124 @@ export function RhythmCard({
   const durationError = fieldErrors.targetDuration;
 
   return (
-    <section class="card rhythm-card" aria-labelledby="rhythm-heading">
-      <header class="card__head">
-        <div class="card__title-group">
-          <p class="eyebrow">03 · Rhythm</p>
-          <h2 class="card__title" id="rhythm-heading">
-            Pacing &amp; timing
-          </h2>
-        </div>
+    <section class="panel pace-panel" aria-labelledby="pace-heading">
+      <header class="panel__head">
+        <h2 class="panel__title" id="pace-heading">
+          Typing pace
+        </h2>
         <button
           type="button"
-          class="btn btn--quiet btn--xs"
+          class="btn btn--ghost btn--xs"
           data-testid="reset-timing-button"
           onClick={onResetTiming}
           disabled={locked}
-          title="Reset timing to defaults"
+          title="Reset timing to the default preset"
         >
           <ResetIcon class="icon icon--xs" />
-          <span>Reset timing</span>
+          <span>Reset</span>
         </button>
       </header>
 
-      <div class="field">
-        <label class="field__label" for="profile-select">
-          Profile
-        </label>
-        <div class="select-wrap">
-          <select
-            id="profile-select"
-            class="select"
-            data-testid="profile-select"
-            value={profileId}
-            disabled={locked}
-            onChange={(event) => onProfileChange(event.currentTarget.value as ProfileId)}
-          >
-            {PROFILE_PRESETS.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {preset.label}
-              </option>
-            ))}
-            <option value="custom">Custom</option>
-          </select>
-          <ChevronIcon class="icon icon--xs select-wrap__chevron" />
+      <div class="pace-row">
+        <div class="field field--profile">
+          <label class="field__label" for="profile-select">
+            Preset
+          </label>
+          <div class="select-wrap">
+            <select
+              id="profile-select"
+              class="select"
+              data-testid="profile-select"
+              value={profileId}
+              disabled={locked}
+              onChange={(event) => onProfileChange(event.currentTarget.value as ProfileId)}
+            >
+              {ORDERED_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label} · {formatInteger(preset.timing.targetWpm)} WPM
+                </option>
+              ))}
+              <option value="custom">Custom</option>
+            </select>
+            <ChevronIcon class="icon icon--xs select-wrap__chevron" />
+          </div>
         </div>
-        <p class="field__hint">{profileDescription(profileId)}</p>
-      </div>
 
-      <div class="field">
-        <span class="field__label" id="mode-label">
-          Target mode
-        </span>
-        <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={draft.mode === 'wpm'}
-            class={`segmented__btn${draft.mode === 'wpm' ? ' is-active' : ''}`}
-            data-testid="mode-wpm"
-            disabled={locked}
-            onClick={() => onModeChange('wpm')}
-          >
-            WPM
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={draft.mode === 'duration'}
-            class={`segmented__btn${draft.mode === 'duration' ? ' is-active' : ''}`}
-            data-testid="mode-duration"
-            disabled={locked}
-            onClick={() => onModeChange('duration')}
-          >
-            Duration
-          </button>
+        <div class="field field--mode">
+          <span class="field__label" id="mode-label">
+            Target by
+          </span>
+          <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={draft.mode === 'wpm'}
+              class={`segmented__btn${draft.mode === 'wpm' ? ' is-active' : ''}`}
+              data-testid="mode-wpm"
+              disabled={locked}
+              onClick={() => onModeChange('wpm')}
+            >
+              WPM
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={draft.mode === 'duration'}
+              class={`segmented__btn${draft.mode === 'duration' ? ' is-active' : ''}`}
+              data-testid="mode-duration"
+              disabled={locked}
+              onClick={() => onModeChange('duration')}
+            >
+              Duration
+            </button>
+          </div>
         </div>
       </div>
+      <p class="pace-note">{profileDescription(profileId)}</p>
 
       {draft.mode === 'wpm' ? (
-        <div class="field">
-          <div class="field__row">
+        <div class="speed-field">
+          <div class="speed-field__head">
             <label class="field__label" for="wpm-input">
-              Target speed
+              Speed
             </label>
-            <span class="unit">WPM · 10–160</span>
+            <span class="field__aside">
+              {WPM_MIN}–{formatInteger(WPM_MAX)} WPM
+            </span>
           </div>
           <div class="speed-row">
+            <div class="speed-input">
+              <input
+                id="wpm-input"
+                class="input input--num input--wpm"
+                data-testid="wpm-input"
+                type="number"
+                inputMode="decimal"
+                min={WPM_MIN}
+                max={WPM_MAX}
+                step={1}
+                value={draft.targetWpm}
+                disabled={locked}
+                aria-invalid={fieldErrors.targetWpm ? true : undefined}
+                aria-describedby={fieldErrors.targetWpm ? 'wpm-error' : 'wpm-help'}
+                onInput={(event) => onDraftField('targetWpm', event.currentTarget.value)}
+              />
+              <span class="speed-input__unit" aria-hidden="true">
+                WPM
+              </span>
+            </div>
             <input
-              id="wpm-input"
-              class="input input--num input--wpm"
-              data-testid="wpm-input"
-              type="number"
-              inputMode="decimal"
-              min={WPM_MIN}
-              max={WPM_MAX}
-              step={1}
-              value={draft.targetWpm}
-              disabled={locked}
-              aria-invalid={fieldErrors.targetWpm ? true : undefined}
-              aria-describedby={fieldErrors.targetWpm ? 'wpm-error' : 'wpm-help'}
-              onInput={(event) => onDraftField('targetWpm', event.currentTarget.value)}
-            />
-            <input
-              class="range range--accent"
+              class="range range--speed"
               type="range"
               data-testid="wpm-slider"
-              min={WPM_MIN}
-              max={WPM_MAX}
+              min={0}
+              max={SLIDER_STEPS}
               step={1}
-              value={sliderWpm}
+              value={wpmToSlider(sliderWpm)}
               disabled={locked}
-              aria-label="Target speed slider (words per minute)"
-              onInput={(event) => onDraftField('targetWpm', event.currentTarget.value)}
+              aria-label="Speed slider (words per minute)"
+              aria-valuetext={`${sliderWpm} words per minute`}
+              onInput={(event) => onDraftField('targetWpm', String(sliderToWpm(Number(event.currentTarget.value))))}
             />
           </div>
           {fieldErrors.targetWpm && (
@@ -225,34 +256,32 @@ export function RhythmCard({
             </p>
           )}
           <p class="field__hint" id="wpm-help">
-            Unpinned keystrokes are scaled toward this active speed.
+            Scales unpinned keystrokes; slips, rewinds and pauses add time on top.
           </p>
         </div>
       ) : (
-        <div class="field">
-          <div class="field__row">
+        <div class="speed-field">
+          <div class="speed-field__head">
             <label class="field__label" for="duration-input">
-              Target duration
+              Duration
             </label>
-            <span class="unit">mm:ss or seconds</span>
+            <span class="field__aside">mm:ss or seconds</span>
           </div>
-          <div class="speed-row">
-            <input
-              id="duration-input"
-              class="input input--text input--duration"
-              data-testid="duration-input"
-              type="text"
-              inputMode="numeric"
-              autocomplete="off"
-              spellcheck={false}
-              placeholder="01:30"
-              value={draft.targetDuration}
-              disabled={locked}
-              aria-invalid={durationError ? true : undefined}
-              aria-describedby={durationError ? 'duration-help duration-error' : 'duration-help'}
-              onInput={(event) => onDraftField('targetDuration', event.currentTarget.value)}
-            />
-          </div>
+          <input
+            id="duration-input"
+            class="input input--text input--duration"
+            data-testid="duration-input"
+            type="text"
+            inputMode="numeric"
+            autocomplete="off"
+            spellcheck={false}
+            placeholder="01:30"
+            value={draft.targetDuration}
+            disabled={locked}
+            aria-invalid={durationError ? true : undefined}
+            aria-describedby={durationError ? 'duration-help duration-error' : 'duration-help'}
+            onInput={(event) => onDraftField('targetDuration', event.currentTarget.value)}
+          />
           {durationError && (
             <p class="field__error" id="duration-error" data-testid="duration-error" role="alert">
               {durationError}
@@ -264,12 +293,12 @@ export function RhythmCard({
         </div>
       )}
 
-      <div class="knob-list">
+      <div class="knob-grid">
         <KnobRow
           id="countdown-input"
           testId="countdown-input"
           label="Countdown"
-          sub="0–15 sec before the field locks"
+          sub="seconds before lock · 0–15"
           value={draft.countdownSec}
           onValue={(value) => onDraftField('countdownSec', value)}
           min={COUNTDOWN_MIN_SEC}
@@ -282,7 +311,7 @@ export function RhythmCard({
           id="mistake-rate-input"
           testId="mistake-rate-input"
           label="Mistake rate"
-          sub="slips per 100 chars · 0–10"
+          sub="slips / 100 chars · 0–10"
           value={draft.mistakeRatePer100Chars}
           onValue={(value) => onDraftField('mistakeRatePer100Chars', value)}
           min={MISTAKE_RATE_MIN}
@@ -295,7 +324,7 @@ export function RhythmCard({
           id="rewrite-rate-input"
           testId="rewrite-rate-input"
           label="Rewind rate"
-          sub="phrase rewinds per 100 words · 0–20"
+          sub="rewinds / 100 words · 0–20"
           value={draft.rewriteRatePer100Words}
           onValue={(value) => onDraftField('rewriteRatePer100Words', value)}
           min={REWRITE_RATE_MIN}
@@ -308,7 +337,7 @@ export function RhythmCard({
           id="pause-scale-input"
           testId="pause-scale-input"
           label="Pause scale"
-          sub="multiplies sampled pauses · 0.25–2"
+          sub="pause length · 0.25–2×"
           value={draft.pauseScale}
           onValue={(value) => onDraftField('pauseScale', value)}
           min={PAUSE_SCALE_MIN}
@@ -325,13 +354,13 @@ export function RhythmCard({
         <summary class="details__summary">
           <span class="details__heading">
             <span class="details__title">Advanced timing</span>
-            <span class="details__meta">bounds, pauses, variation</span>
+            <span class="details__meta">delay bounds, pauses, variation</span>
           </span>
           <ChevronIcon class="icon icon--xs details__chevron" />
         </summary>
         <div class="details__body advanced__body">
           <p class="advanced__note">
-            All delays in milliseconds. Min must not exceed max; edits switch the profile to Custom.
+            Delays in milliseconds. Min cannot exceed max; editing switches the preset to Custom.
           </p>
           <div class="adv-ranges">
             {ADVANCED_RANGES.map((cfg) => {

@@ -1,10 +1,12 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { launchHarness, stopFixtureServer, type Harness } from './helpers';
 import {
+  byTestId,
   configurePanel,
   expectNoErrorBanner,
   hudControl,
   readFieldValue,
+  readPhaseSnapshot,
   startSession,
   waitForPartialTyping,
   waitForPhase,
@@ -19,6 +21,19 @@ const TEXTAREA_TEXT =
   'First line of the note\nSecond line follows here\nThird line ends it.';
 const CE_TEXT = 'Contenteditable typing stays on one line.'; // 40 chars, 6 words
 const PAUSE_TEXT = 'Pausing with the HUD freezes the schedule until typing resumes cleanly.'; // 69 chars, 11 words
+const PANEL_PAUSE_TEXT =
+  'Pausing from the side panel freezes the locked field until Continue resumes typing.'; // 82 chars, 13 words
+const COUNTDOWN_PAUSE_TEXT =
+  'Pausing before the countdown ends resumes without losing a single character.'; // 75 chars, 11 words
+const WARP_TEXT =
+  'Warp speed types this exact sentence into the locked field without dropping a single character.'; // 95 chars, 14 words
+
+/** Clicks a side panel control via the page's DOM without activating its tab. */
+async function clickInBackground(sidepanel: Page, testId: string): Promise<void> {
+  await byTestId(sidepanel, testId).evaluate((element) => {
+    (element as HTMLButtonElement).click();
+  });
+}
 
 test.describe('end-to-end typing', () => {
   let harness: Harness | undefined;
@@ -154,6 +169,147 @@ test.describe('end-to-end typing', () => {
     await waitForPhase(h.sidepanel, 'active', { timeoutMs: 8_000 });
     await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 40_000 });
     expect(await readFieldValue(h.fixture, '#target-input')).toBe(PAUSE_TEXT);
+    expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
+    await expectNoErrorBanner(h.sidepanel);
+  });
+  test('types exactly at Warp speed (1,000 WPM) and at the 2,000 WPM ceiling', async () => {
+    test.setTimeout(90_000);
+    const h = harness!;
+    await configurePanel(h.sidepanel, {
+      text: WARP_TEXT,
+      seed: 5,
+      profile: 'warp',
+      wpm: 1000,
+      countdownSec: 1,
+      mistakeRate: 0,
+      rewriteRate: 0,
+    });
+    await expect(byTestId(h.sidepanel, 'wpm-input')).toHaveValue('1000');
+    expect(
+      (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' '),
+    ).toMatch(/1,?000\s*WPM/i);
+
+    const startedAt = Date.now();
+    await startSession(h.sidepanel, h.fixture, '#target-input');
+    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 20_000 });
+    expect(await readFieldValue(h.fixture, '#target-input')).toBe(WARP_TEXT);
+    expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
+    // 95 chars at 1,000 WPM is about 1.1s of active time plus the 1s countdown.
+    expect(Date.now() - startedAt).toBeLessThan(15_000);
+    await expectNoErrorBanner(h.sidepanel);
+
+    // Re-arm into a cleared field above the preset at the engine ceiling: 2,000 WPM.
+    await h.fixture.fill('#target-input', '');
+    await configurePanel(h.sidepanel, {
+      text: WARP_TEXT,
+      seed: 5,
+      profile: 'custom',
+      wpm: 2000,
+      countdownSec: 1,
+      mistakeRate: 0,
+      rewriteRate: 0,
+    });
+    await expect(byTestId(h.sidepanel, 'wpm-input')).toHaveValue('2000');
+    await expect
+      .poll(async () => (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' '))
+      .toMatch(/2,?000\s*WPM/i);
+
+    await startSession(h.sidepanel, h.fixture, '#target-input');
+    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 20_000 });
+    expect(await readFieldValue(h.fixture, '#target-input')).toBe(WARP_TEXT);
+    await expectNoErrorBanner(h.sidepanel);
+  });
+
+  test('side panel Pause and Continue freeze and resume active typing', async () => {
+    test.setTimeout(90_000);
+    const h = harness!;
+    await configurePanel(h.sidepanel, {
+      text: PANEL_PAUSE_TEXT,
+      seed: 15,
+      profile: 'average',
+      wpm: 80,
+      countdownSec: 1,
+      mistakeRate: 0,
+      rewriteRate: 0,
+    });
+
+    await startSession(h.sidepanel, h.fixture, '#target-input');
+    await waitForPartialTyping(h.fixture, '#target-input', PANEL_PAUSE_TEXT, { timeoutMs: 15_000 });
+    await waitForPhase(h.sidepanel, 'active', { timeoutMs: 5_000 });
+
+    const panelPause = byTestId(h.sidepanel, 'pause-button');
+    await expect(panelPause).toHaveText('Pause');
+    await clickInBackground(h.sidepanel, 'pause-button');
+
+    await waitForPhase(h.sidepanel, 'paused', { timeoutMs: 8_000 });
+    await expect(panelPause).toHaveText('Continue');
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/click Continue/i);
+    await expect(hudControl(h.fixture, 'hud-pause')).toHaveText('Continue');
+
+    const frozen = await readFieldValue(h.fixture, '#target-input');
+    expect(frozen.length).toBeGreaterThan(0);
+    expect(PANEL_PAUSE_TEXT.startsWith(frozen)).toBe(true);
+    await h.fixture.waitForTimeout(800);
+    expect(await readFieldValue(h.fixture, '#target-input')).toBe(frozen);
+
+    // The same panel control now reads Continue and resumes the locked field.
+    await clickInBackground(h.sidepanel, 'pause-button');
+    await waitForPhase(h.sidepanel, 'active', { timeoutMs: 8_000 });
+    await expect(panelPause).toHaveText('Pause');
+    await expect(hudControl(h.fixture, 'hud-pause')).toHaveText('Pause');
+
+    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 40_000 });
+    expect(await readFieldValue(h.fixture, '#target-input')).toBe(PANEL_PAUSE_TEXT);
+    expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
+    await expectNoErrorBanner(h.sidepanel);
+  });
+
+  test('countdown can be paused and continued before any field is locked', async () => {
+    test.setTimeout(90_000);
+    const h = harness!;
+    await configurePanel(h.sidepanel, {
+      text: COUNTDOWN_PAUSE_TEXT,
+      seed: 19,
+      profile: 'average',
+      wpm: 160,
+      countdownSec: 3,
+      mistakeRate: 0,
+      rewriteRate: 0,
+    });
+
+    await startSession(h.sidepanel, h.fixture, '#target-input', 3_000);
+    await waitForPhase(h.sidepanel, 'countdown', { timeoutMs: 3_000 });
+    expect(await h.fixture.evaluate(() => document.activeElement?.id ?? '')).toBe('target-input');
+
+    const panelPause = byTestId(h.sidepanel, 'pause-button');
+    await expect(panelPause).toHaveText('Pause');
+    await clickInBackground(h.sidepanel, 'pause-button');
+
+    await waitForPhase(h.sidepanel, 'paused', { timeoutMs: 5_000 });
+    await expect(panelPause).toHaveText('Continue');
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/Paused before start/i);
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/Continue/i);
+    await expect(hudControl(h.fixture, 'hud-status')).toContainText(/Paused before start/i);
+    await expect(hudControl(h.fixture, 'hud-pause')).toHaveText('Continue');
+
+    const chip = byTestId(h.sidepanel, 'countdown-remaining');
+    await expect(chip).toBeVisible();
+    const frozenCountdown = (await chip.innerText()).trim();
+    expect(await readFieldValue(h.fixture, '#target-input')).toBe('');
+
+    // Nothing may type while paused, and the frozen countdown must not tick.
+    await h.fixture.waitForTimeout(1_200);
+    expect(await readFieldValue(h.fixture, '#target-input')).toBe('');
+    expect((await readPhaseSnapshot(h.sidepanel)).phase).toBe('paused');
+    expect((await chip.innerText()).trim()).toBe(frozenCountdown);
+    expect(await h.fixture.evaluate(() => document.activeElement?.id ?? '')).toBe('target-input');
+
+    // Continue restarts the frozen countdown, then captures and types exactly.
+    await clickInBackground(h.sidepanel, 'pause-button');
+    await waitForPhase(h.sidepanel, 'countdown', { timeoutMs: 5_000 });
+    await expect(panelPause).toHaveText('Pause');
+    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 25_000 });
+    expect(await readFieldValue(h.fixture, '#target-input')).toBe(COUNTDOWN_PAUSE_TEXT);
     expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
     await expectNoErrorBanner(h.sidepanel);
   });

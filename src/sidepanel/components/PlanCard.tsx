@@ -1,6 +1,6 @@
 import type { Plan } from '../../core/types';
 import type { PlanSummary } from '../lib/plan';
-import { AlertIcon } from './Icons';
+import { AlertIcon, CheckIcon } from './Icons';
 
 interface PlanCardProps {
   plan: Plan | null;
@@ -10,58 +10,66 @@ interface PlanCardProps {
   infeasible: string | null;
 }
 
+/** Compact preview of what the planned session will do. */
 export function PlanCard({ plan, summary, empty, blocked, infeasible }: PlanCardProps) {
   const hasPlan = plan !== null && summary !== null;
   const feasible = hasPlan && plan.stats.feasible;
 
-  let placeholder = 'Paste text above to preview a plan.';
+  let placeholder = 'Paste text to preview a plan.';
   if (!empty && blocked) placeholder = 'Fix the highlighted inputs to preview a plan.';
   else if (!empty && !hasPlan) placeholder = 'Building plan…';
 
   return (
     <section
-      class={`card plan-card${hasPlan && !feasible ? ' is-infeasible' : ''}`}
+      class={`panel plan-panel${hasPlan && !feasible ? ' is-infeasible' : ''}`}
       aria-labelledby="plan-heading"
     >
-      <header class="card__head">
-        <div class="card__title-group">
-          <p class="eyebrow">02 · Plan preview</p>
-          <h2 class="card__title" id="plan-heading">
-            The gait it will type
-          </h2>
-        </div>
+      <header class="panel__head">
+        <h2 class="panel__title" id="plan-heading">
+          Plan
+        </h2>
         {hasPlan && (
-          <span class={`state-chip ${feasible ? 'state-chip--ok' : 'state-chip--warn'}`}>
-            {feasible ? 'ready' : 'out of range'}
+          <span class={`status-tag ${feasible ? 'status-tag--ok' : 'status-tag--warn'}`}>
+            {feasible ? <CheckIcon class="icon icon--xs" /> : <AlertIcon class="icon icon--xs" />}
+            <span>{feasible ? 'Ready' : 'Out of range'}</span>
           </span>
         )}
       </header>
 
       <div data-testid="plan-summary" class="plan-summary" aria-live="polite">
-        {hasPlan && summary ? (
+        {hasPlan && summary && plan ? (
           <>
-            {/* Canonical single-line summary comes first in DOM; CSS orders the readouts above it visually. */}
-            <p class="plan-summary__line">{summary.line}</p>
-            <div class="plan-readouts" aria-hidden="true">
-              <div class="readout readout--eta">
-                <span class="readout__label">ETA</span>
-                <span class="readout__value">{summary.etaText}</span>
-                <span class="readout__sub">{summary.countdownNote ?? 'no countdown'}</span>
+            <div class="plan-grid">
+              <div class="plan-stat">
+                <span class="plan-stat__value">{summary.etaText}</span>
+                <span class="plan-stat__label">
+                  ETA{summary.countdownNote ? ` · ${summary.countdownNote}` : ''}
+                </span>
               </div>
-              <div class="readout">
-                <span class="readout__label">Wall WPM</span>
-                <span class="readout__value">{Math.round(summary.wallWpm)}</span>
-                <span class="readout__sub">incl. pauses</span>
+              <div class="plan-stat">
+                <span class="plan-stat__value">
+                  {Math.round(summary.activeWpm)}
+                  <span class="plan-stat__unit"> WPM</span>
+                </span>
+                <span class="plan-stat__label">active typing</span>
               </div>
-              <div class="readout">
-                <span class="readout__label">Active WPM</span>
-                <span class="readout__value">{Math.round(summary.activeWpm)}</span>
-                <span class="readout__sub">keys only</span>
+              <div class="plan-stat">
+                <span class="plan-stat__value">
+                  {plan.stats.mistakes}
+                  <span class="plan-stat__unit"> / {plan.stats.rewinds}</span>
+                </span>
+                <span class="plan-stat__label">
+                  {plan.stats.mistakes === 1 ? 'mistake' : 'mistakes'} /{' '}
+                  {plan.stats.rewinds === 1 ? 'rewind' : 'rewinds'}
+                </span>
               </div>
             </div>
+            <p class="plan-summary__line">
+              {plan.stats.chars} chars · {plan.stats.words} words · {plan.stats.ops} steps
+            </p>
           </>
         ) : (
-          <p class="plan-summary__placeholder">{placeholder}</p>
+          <p class="plan-placeholder">{placeholder}</p>
         )}
       </div>
 

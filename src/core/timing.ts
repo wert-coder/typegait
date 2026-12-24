@@ -1,12 +1,29 @@
 import type { ProfilePreset, RangeMs, TimingConfig } from './types';
 
-export const ENGINE_VERSION = '1.0.0';
-export const ALGORITHM_VERSION = '1.0.0';
+export const ENGINE_VERSION = '1.1.0';
+export const ALGORITHM_VERSION = '1.1.0';
+
+/** Validated WPM range for target speed. Fast presets and custom input can reach 2,000 WPM. */
+export const WPM_MIN = 10;
+export const WPM_MAX = 2000;
+
+/** Validated duration / countdown / knob bounds mirrored by the side panel. */
+export const DURATION_MIN_MS = 500;
+export const DURATION_MAX_MS = 3_600_000;
+export const COUNTDOWN_MIN_SEC = 0;
+export const COUNTDOWN_MAX_SEC = 15;
+export const MISTAKE_RATE_MIN = 0;
+export const MISTAKE_RATE_MAX = 10;
+export const REWRITE_RATE_MIN = 0;
+export const REWRITE_RATE_MAX = 20;
+export const PAUSE_SCALE_MIN = 0.25;
+export const PAUSE_SCALE_MAX = 2;
 
 /** Shared delay bounds used by every built-in profile. */
 const BASE_BOUNDS = {
-  activeDelayBoundsMs: { minMs: 22, maxMs: 520 },
-  backspaceIntervalMs: { minMs: 55, maxMs: 150 },
+  // 1 ms keeps very fast targets (up to 2,000 WPM) feasible in WPM/duration modes.
+  activeDelayBoundsMs: { minMs: 1, maxMs: 520 },
+  backspaceIntervalMs: { minMs: 2, maxMs: 150 },
   detectionDelayMs: { minMs: 180, maxMs: 650 },
   commaPauseMs: { minMs: 120, maxMs: 320 },
   sentencePauseMs: { minMs: 280, maxMs: 700 },
@@ -115,8 +132,8 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
     description: 'Brisk, confident typing with rapid corrections.',
     timing: {
       mode: 'wpm',
-      targetWpm: 98,
-      targetDurationMs: 45_000,
+      targetWpm: 140,
+      targetDurationMs: 30_000,
       countdownSec: 3,
       mistakeRatePer100Chars: 1.6,
       rewriteRatePer100Words: 0.8,
@@ -126,6 +143,44 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.2,
       ...ranges(),
       distractionRatePer100Words: 0.5,
+    },
+  },
+  {
+    id: 'turbo',
+    label: 'Turbo',
+    description: 'Very fast, fluent bursts with minimal hesitation.',
+    timing: {
+      mode: 'wpm',
+      targetWpm: 350,
+      targetDurationMs: 15_000,
+      countdownSec: 3,
+      mistakeRatePer100Chars: 1,
+      rewriteRatePer100Words: 0.5,
+      immediateCorrectionRatio: 0.8,
+      rhythmVariation: 0.3,
+      pauseScale: 0.55,
+      punctuationSlowdown: 1.1,
+      ...ranges(),
+      distractionRatePer100Words: 0.3,
+    },
+  },
+  {
+    id: 'warp',
+    label: 'Warp',
+    description: 'Blistering speed for bulk entry and long passages.',
+    timing: {
+      mode: 'wpm',
+      targetWpm: 1000,
+      targetDurationMs: 8_000,
+      countdownSec: 3,
+      mistakeRatePer100Chars: 0.4,
+      rewriteRatePer100Words: 0.2,
+      immediateCorrectionRatio: 0.85,
+      rhythmVariation: 0.22,
+      pauseScale: 0.35,
+      punctuationSlowdown: 1.05,
+      ...ranges(),
+      distractionRatePer100Words: 0.15,
     },
   },
   {
@@ -200,8 +255,8 @@ interface RangeRule {
 }
 
 const RANGE_RULES: RangeRule[] = [
-  { name: 'activeDelayBoundsMs', label: 'activeDelayBoundsMs', minLower: 5, maxUpper: 5000 },
-  { name: 'backspaceIntervalMs', label: 'backspaceIntervalMs', minLower: 5, maxUpper: 5000 },
+  { name: 'activeDelayBoundsMs', label: 'activeDelayBoundsMs', minLower: 1, maxUpper: 5000 },
+  { name: 'backspaceIntervalMs', label: 'backspaceIntervalMs', minLower: 1, maxUpper: 5000 },
   { name: 'detectionDelayMs', label: 'detectionDelayMs', minLower: 0, maxUpper: 30_000 },
   { name: 'commaPauseMs', label: 'commaPauseMs', minLower: 0, maxUpper: 60_000 },
   { name: 'sentencePauseMs', label: 'sentencePauseMs', minLower: 0, maxUpper: 60_000 },
@@ -245,14 +300,14 @@ export function getTimingIssues(timing: TimingConfig): string[] {
   if (t.mode !== 'wpm' && t.mode !== 'duration') {
     issues.push(`mode must be "wpm" or "duration" (got ${String(t.mode)}).`);
   }
-  checkNumber(issues, t.targetWpm, 'targetWpm', 10, 160);
-  checkNumber(issues, t.targetDurationMs, 'targetDurationMs', 500, 3_600_000);
-  checkNumber(issues, t.countdownSec, 'countdownSec', 0, 15);
-  checkNumber(issues, t.mistakeRatePer100Chars, 'mistakeRatePer100Chars', 0, 10);
-  checkNumber(issues, t.rewriteRatePer100Words, 'rewriteRatePer100Words', 0, 20);
+  checkNumber(issues, t.targetWpm, 'targetWpm', WPM_MIN, WPM_MAX);
+  checkNumber(issues, t.targetDurationMs, 'targetDurationMs', DURATION_MIN_MS, DURATION_MAX_MS);
+  checkNumber(issues, t.countdownSec, 'countdownSec', COUNTDOWN_MIN_SEC, COUNTDOWN_MAX_SEC);
+  checkNumber(issues, t.mistakeRatePer100Chars, 'mistakeRatePer100Chars', MISTAKE_RATE_MIN, MISTAKE_RATE_MAX);
+  checkNumber(issues, t.rewriteRatePer100Words, 'rewriteRatePer100Words', REWRITE_RATE_MIN, REWRITE_RATE_MAX);
   checkNumber(issues, t.immediateCorrectionRatio, 'immediateCorrectionRatio', 0, 1);
   checkNumber(issues, t.rhythmVariation, 'rhythmVariation', 0, 1);
-  checkNumber(issues, t.pauseScale, 'pauseScale', 0.25, 2);
+  checkNumber(issues, t.pauseScale, 'pauseScale', PAUSE_SCALE_MIN, PAUSE_SCALE_MAX);
   checkNumber(issues, t.punctuationSlowdown, 'punctuationSlowdown', 1, 3);
   checkNumber(issues, t.distractionRatePer100Words, 'distractionRatePer100Words', 0, 50);
   for (const rule of RANGE_RULES) checkRange(issues, t, rule);

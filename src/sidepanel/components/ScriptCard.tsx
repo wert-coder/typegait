@@ -1,6 +1,6 @@
 import type { TextStats } from '../../core/types';
 import { formatInteger } from '../lib/format';
-import { ClearIcon, DiceIcon, LockIcon } from './Icons';
+import { ClearIcon, DiceIcon } from './Icons';
 
 interface ScriptCardProps {
   value: string;
@@ -15,6 +15,7 @@ interface ScriptCardProps {
   onRerollSeed: () => void;
 }
 
+/** Step 1: the text to type, its live stats and the deterministic seed. */
 export function ScriptCard({
   value,
   stats,
@@ -29,15 +30,12 @@ export function ScriptCard({
 }: ScriptCardProps) {
   const lineLabel = stats.lines === 1 ? 'line' : 'lines';
   return (
-    <section class="card script-card" aria-labelledby="script-heading">
-      <header class="card__head">
-        <div class="card__title-group">
-          <p class="eyebrow">01 · Script</p>
-          <h2 class="card__title" id="script-heading">
-            What should be typed
-          </h2>
-        </div>
-        <span class="limit-chip" aria-label={`${value.length} of ${maxChars} characters`}>
+    <section class="panel script-panel" aria-labelledby="script-heading">
+      <header class="panel__head">
+        <h2 class="panel__title" id="script-heading">
+          Text to type
+        </h2>
+        <span class="count-badge" aria-label={`${value.length} of ${maxChars} characters`}>
           {formatInteger(value.length)} / {formatInteger(maxChars)}
         </span>
       </header>
@@ -50,17 +48,17 @@ export function ScriptCard({
         class="script-input"
         data-testid="text-input"
         value={value}
-        rows={5}
+        rows={4}
         maxLength={maxChars}
         spellcheck={false}
         autocomplete="off"
         autocapitalize="off"
-        placeholder="Paste or type the text you want typed into the page…"
+        placeholder="Paste the text you want typed into the page…"
         disabled={disabled}
         onInput={(event) => onChange(event.currentTarget.value)}
       />
 
-      <div class="script-foot">
+      <div class="script-meta">
         <ul class="script-stats" aria-label="Live text statistics">
           <li>
             <strong>{formatInteger(stats.chars)}</strong> chars
@@ -74,10 +72,11 @@ export function ScriptCard({
         </ul>
         <button
           type="button"
-          class="btn btn--quiet btn--xs"
+          class="btn btn--ghost btn--xs"
           data-testid="clear-text-button"
           onClick={onClear}
           disabled={disabled || value.length === 0}
+          title="Clear text, events and pins"
         >
           <ClearIcon class="icon icon--xs" />
           <span>Clear</span>
@@ -104,7 +103,7 @@ export function ScriptCard({
           />
           <button
             type="button"
-            class="btn btn--quiet btn--icon"
+            class="btn btn--ghost btn--icon"
             data-testid="reroll-seed-button"
             onClick={onRerollSeed}
             disabled={disabled}
@@ -115,14 +114,9 @@ export function ScriptCard({
           </button>
         </div>
         <span class="seed-row__hint" id="seed-hint">
-          Same seed → same slips &amp; rewinds
+          Same seed, same plan
         </span>
       </div>
-
-      <p class="privacy-note">
-        <LockIcon class="icon icon--xs" />
-        <span>Local only. Text is never sent anywhere.</span>
-      </p>
     </section>
   );
 }

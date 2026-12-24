@@ -73,6 +73,8 @@ describe('status/detail formatting', () => {
     expect(
       hudStatusText(view({ phase: 'error', message: 'Password fields are not supported.', reasonCode: 'unsupported-target' })),
     ).toBe('Error: Password fields are not supported.');
+    expect(hudDetailText(view({ phase: 'paused', countdownRemainingMs: 1500 }))).toMatch(/Continue/i);
+    expect(hudDetailText(view({ phase: 'paused', targetLabel: label }))).toMatch(/Continue/i);
     expect(hudDetailText(view({ phase: 'aborted', reasonCode: 'focus-change' }))).toContain('focus-change');
     expect(hudDetailText(view({ phase: 'error', reasonCode: 'unsupported-target' }))).toContain('unsupported-target');
   });
@@ -121,7 +123,8 @@ describe('Hud shadow DOM', () => {
 
     hud.update(view({ phase: 'countdown', countdownRemainingMs: 3000 }));
     expect(status()).toBe('Click a field… 3');
-    expect(pause().disabled).toBe(true);
+    expect(pause().disabled).toBe(false);
+    expect(pause().textContent).toBe('Pause');
     expect(stop().disabled).toBe(false);
     expect(dismiss().hidden).toBe(true);
     expect(progress().getAttribute('aria-valuenow')).toBe('0');
@@ -141,10 +144,16 @@ describe('Hud shadow DOM', () => {
 
     hud.update(view({ phase: 'paused', targetLabel: 'input[type=text]', currentOpIndex: 4 }));
     expect(status()).toBe('Paused · input[type=text] · 4/10');
-    expect(pause().textContent).toBe('Resume');
+    expect(pause().textContent).toBe('Continue');
     expect(pause().getAttribute('aria-pressed')).toBe('true');
     expect(pause().disabled).toBe(false);
     expect(stop().disabled).toBe(false);
+
+    hud.update(view({ phase: 'paused', countdownRemainingMs: 1500 }));
+    expect(status()).toBe('Paused before start');
+    expect(pause().textContent).toBe('Continue');
+    expect(pause().disabled).toBe(false);
+    expect(shadowQuery(hud, 'hud-detail').textContent).toContain('Continue');
 
     hud.update(view({ phase: 'active', targetLabel: 'textarea', currentOpIndex: 5, speedFactor: 1.25 }));
     expect(status()).toBe('Typing textarea · 5/10 · 1.25×');

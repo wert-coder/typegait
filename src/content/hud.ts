@@ -24,15 +24,15 @@ const HUD_CSS = `
 .tg-hud {
   pointer-events: auto;
   box-sizing: border-box;
-  width: 268px;
+  width: 296px;
   max-width: calc(100vw - 24px);
-  padding: 10px 12px 9px;
-  border-radius: 10px;
-  border: 1px solid rgba(15, 23, 42, 0.18);
-  background: #ffffff;
-  color: #0f172a;
-  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22), 0 1px 3px rgba(15, 23, 42, 0.14);
+  padding: 12px 13px 11px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: #0f172a;
+  color: #f8fafc;
+  font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  box-shadow: 0 18px 40px rgba(2, 6, 23, 0.42), 0 2px 6px rgba(2, 6, 23, 0.28);
   text-align: left;
   user-select: none;
   -webkit-user-select: none;
@@ -42,61 +42,75 @@ const HUD_CSS = `
   flex: 0 0 auto;
   width: 8px; height: 8px; margin-top: 5px;
   border-radius: 50%;
-  background: #eab308;
+  background: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16);
 }
 .tg-hud[data-phase="active"] .tg-dot,
-.tg-hud[data-phase="completed"] .tg-dot { background: #16a34a; }
-.tg-hud[data-phase="paused"] .tg-dot { background: #f59e0b; }
+.tg-hud[data-phase="completed"] .tg-dot { background: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.16); }
+.tg-hud[data-phase="paused"] .tg-dot { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18); }
 .tg-hud[data-phase="aborted"] .tg-dot,
-.tg-hud[data-phase="error"] .tg-dot { background: #dc2626; }
+.tg-hud[data-phase="error"] .tg-dot { background: #f87171; box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18); }
 .tg-status {
   flex: 1 1 auto;
   min-width: 0;
-  font-weight: 600;
+  font-weight: 650;
+  font-size: 13px;
+  letter-spacing: -0.005em;
+  color: #f8fafc;
   overflow-wrap: anywhere;
 }
 .tg-progress {
-  height: 4px; margin: 8px 0 4px;
+  height: 4px; margin: 9px 0 6px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.12);
+  background: rgba(248, 250, 252, 0.12);
   overflow: hidden;
 }
 .tg-progress-fill {
   height: 100%; width: 0%;
   border-radius: inherit;
-  background: #16a34a;
+  background: #2dd4bf;
   transition: width 80ms linear;
 }
-.tg-hud[data-phase="paused"] .tg-progress-fill { background: #f59e0b; }
+.tg-hud[data-phase="paused"] .tg-progress-fill { background: #fbbf24; }
 .tg-hud[data-phase="aborted"] .tg-progress-fill,
-.tg-hud[data-phase="error"] .tg-progress-fill { background: #dc2626; }
+.tg-hud[data-phase="error"] .tg-progress-fill { background: #f87171; }
 .tg-detail {
-  margin-top: 4px;
+  margin-top: 2px;
   font-size: 11.5px;
-  color: #475569;
+  line-height: 1.45;
+  color: #94a3b8;
   overflow-wrap: anywhere;
 }
 .tg-actions {
   display: flex; align-items: center; gap: 6px;
-  margin-top: 9px;
+  margin-top: 10px;
 }
 .tg-btn {
   appearance: none;
   font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1.2;
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(15, 23, 42, 0.22);
-  background: #f8fafc;
-  color: #0f172a;
+  min-height: 30px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 250, 252, 0.16);
+  background: rgba(248, 250, 252, 0.08);
+  color: #f8fafc;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.tg-btn:hover:not(:disabled) { background: #eef2f7; }
-.tg-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
-.tg-btn:disabled { opacity: 0.45; cursor: default; }
-.tg-btn.tg-stop { color: #b91c1c; border-color: rgba(185, 28, 28, 0.35); }
+.tg-btn:hover:not(:disabled) { background: rgba(248, 250, 252, 0.15); }
+.tg-btn:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
+.tg-btn:disabled { opacity: 0.4; cursor: default; }
+.tg-hud[data-phase="paused"] .tg-pause {
+  background: #2dd4bf;
+  border-color: transparent;
+  color: #042f2e;
+}
+.tg-hud[data-phase="paused"] .tg-pause:hover:not(:disabled) { background: #5eead4; }
+.tg-btn.tg-stop { color: #fca5a5; border-color: rgba(248, 113, 113, 0.32); background: rgba(248, 113, 113, 0.08); }
+.tg-btn.tg-stop:hover:not(:disabled) { background: rgba(248, 113, 113, 0.16); }
 .tg-btn.tg-dismiss { margin-left: auto; }
 [hidden] { display: none !important; }
 `;
@@ -120,7 +134,9 @@ export function hudStatusText(view: HudView): string {
     case 'active':
       return `Typing${label ? ` ${label}` : ''} · ${idx}/${total}${speed}`;
     case 'paused':
-      return `Paused${label ? ` · ${label}` : ''} · ${idx}/${total}${speed}`;
+      return label
+        ? `Paused · ${label} · ${idx}/${total}${speed}`
+        : `Paused before start${speed}`;
     case 'completed':
       return `Done${label ? ` · ${label}` : ''} · ${total}/${total}`;
     case 'aborted':
@@ -139,7 +155,9 @@ export function hudDetailText(view: HudView): string {
     case 'active':
       return 'Locked to this field. Any key press, focus change, or caret move stops the session.';
     case 'paused':
-      return 'Paused. Resume to continue, or Stop to abort.';
+      return view.targetLabel
+        ? 'Paused. Click Continue to resume typing, or Stop to end the session.'
+        : 'Paused. Click Continue to resume the countdown, or Stop to cancel.';
     case 'completed':
       return 'Session complete. Dismiss to hide.';
     case 'aborted':
@@ -329,7 +347,8 @@ export class Hud {
     const detail = hudDetailText(view);
     const pct = progressPercent(view);
     const terminal = isTerminal(view.phase);
-    const live = view.phase === 'active' || view.phase === 'paused';
+    const canPause =
+      view.phase === 'countdown' || view.phase === 'active' || view.phase === 'paused';
 
     this.panel.setAttribute('data-phase', view.phase);
     if (view.reasonCode) this.panel.setAttribute('data-reason-code', view.reasonCode);
@@ -341,10 +360,14 @@ export class Hud {
     if (this.progressEl) this.progressEl.setAttribute('aria-valuenow', String(pct));
 
     if (this.pauseBtn) {
-      const label = view.phase === 'paused' ? 'Resume' : 'Pause';
+      const label = view.phase === 'paused' ? 'Continue' : 'Pause';
       if (this.pauseBtn.textContent !== label) this.pauseBtn.textContent = label;
-      this.pauseBtn.disabled = !live;
+      this.pauseBtn.disabled = !canPause;
       this.pauseBtn.setAttribute('aria-pressed', view.phase === 'paused' ? 'true' : 'false');
+      this.pauseBtn.setAttribute(
+        'title',
+        view.phase === 'paused' ? 'Continue the session' : 'Pause the session',
+      );
     }
     if (this.stopBtn) {
       this.stopBtn.disabled = terminal || view.phase === 'idle';

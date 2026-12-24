@@ -1,3 +1,17 @@
+import {
+  COUNTDOWN_MAX_SEC,
+  COUNTDOWN_MIN_SEC,
+  DURATION_MAX_MS,
+  DURATION_MIN_MS,
+  MISTAKE_RATE_MAX,
+  MISTAKE_RATE_MIN,
+  PAUSE_SCALE_MAX,
+  PAUSE_SCALE_MIN,
+  REWRITE_RATE_MAX,
+  REWRITE_RATE_MIN,
+  WPM_MAX,
+  WPM_MIN,
+} from '../../core';
 import type { RangeMs, TimingConfig, TimingMode } from '../../core/types';
 import { formatDurationInput, numberToDraft } from './format';
 
@@ -48,19 +62,21 @@ export interface ParsedTimingDraft {
   validDurationMs: number | null;
 }
 
-/** Soft bounds mirrored from the core timing contract for the inputs. */
-export const WPM_MIN = 10;
-export const WPM_MAX = 160;
-export const DURATION_MIN_MS = 500;
-export const DURATION_MAX_MS = 3_600_000;
-export const COUNTDOWN_MIN_SEC = 0;
-export const COUNTDOWN_MAX_SEC = 15;
-export const MISTAKE_RATE_MIN = 0;
-export const MISTAKE_RATE_MAX = 10;
-export const REWRITE_RATE_MIN = 0;
-export const REWRITE_RATE_MAX = 20;
-export const PAUSE_SCALE_MIN = 0.25;
-export const PAUSE_SCALE_MAX = 2;
+/** Input bounds shared with the core timing contract. */
+export {
+  COUNTDOWN_MAX_SEC,
+  COUNTDOWN_MIN_SEC,
+  DURATION_MAX_MS,
+  DURATION_MIN_MS,
+  MISTAKE_RATE_MAX,
+  MISTAKE_RATE_MIN,
+  PAUSE_SCALE_MAX,
+  PAUSE_SCALE_MIN,
+  REWRITE_RATE_MAX,
+  REWRITE_RATE_MIN,
+  WPM_MAX,
+  WPM_MIN,
+};
 
 const FIELD_LABELS: Record<TimingDraftFieldKey, string> = {
   targetWpm: 'Target WPM',

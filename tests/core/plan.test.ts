@@ -1205,6 +1205,38 @@ describe('timing modes and solvers', () => {
     }
   });
 
+  it('wpm mode supports very fast targets up to 2,000 WPM', () => {
+    for (const targetWpm of [350, 1000, 2000]) {
+      const timing = cloneTiming({ ...baseQuiet, targetWpm });
+      const plan = generatePlan({ text: TEXT, timing, seed: 7 });
+      assertPlanInvariants(plan);
+      expect(plan.stats.feasible).toBe(true);
+      expect(plan.stats.infeasibleReason).toBeUndefined();
+      expect(Math.abs(plan.stats.activeWpm - targetWpm) / targetWpm).toBeLessThan(1e-6);
+      for (const op of plan.ops) {
+        if (op.kind === 'type') {
+          expect(op.delayMs).toBeGreaterThanOrEqual(timing.activeDelayBoundsMs.minMs - 1e-9);
+          expect(op.delayMs).toBeLessThanOrEqual(timing.activeDelayBoundsMs.maxMs + 1e-9);
+        } else if (op.kind === 'backspace') {
+          expect(op.delayMs).toBeGreaterThanOrEqual(timing.backspaceIntervalMs.minMs - 1e-9);
+        }
+      }
+    }
+  });
+
+  it('turbo and warp presets produce feasible, fast plans with events enabled', () => {
+    const sample = 'Pack my box with five dozen liquor jugs and then let Typegait type every word back exactly as planned.';
+    const byId = Object.fromEntries(PROFILE_PRESETS.map((preset) => [preset.id, preset.timing]));
+    for (const id of ['fast', 'turbo', 'warp'] as const) {
+      const timing = byId[id]!;
+      const plan = generatePlan({ text: sample, timing, seed: 42 });
+      assertPlanInvariants(plan, sample);
+      expect(plan.stats.feasible).toBe(true);
+      expect(Math.abs(plan.stats.activeWpm - timing.targetWpm) / timing.targetWpm).toBeLessThan(1e-6);
+    }
+    expect(byId.warp!.targetWpm).toBeGreaterThanOrEqual(1000);
+  });
+
   it('wpm mode respects bounds and includes pins in feasibility bounds', () => {
     const timing = cloneTiming({ ...baseQuiet, targetWpm: 60 });
     const plan = generatePlan({ text: TEXT, timing, seed: 2 });

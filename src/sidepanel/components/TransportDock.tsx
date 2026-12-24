@@ -23,8 +23,9 @@ interface TransportDockProps {
 }
 
 /**
- * Sticky bottom "transport" deck: phase pill, status line, progress,
- * live speed trim and the Start / Pause / Stop controls.
+ * Sticky transport bar: phase, status line, progress, live speed trim and the
+ * Start / Pause-Continue / Stop controls. Paused actions are always labelled
+ * "Continue" here, in the HUD, and in the keyboard shortcut description.
  */
 export function TransportDock({
   phase,
@@ -45,13 +46,38 @@ export function TransportDock({
 }: TransportDockProps) {
   const live = isLivePhase(phase);
   const paused = phase === 'paused';
+  // A countdown paused before target capture carries its frozen remainder;
+  // an active typing pause carries the locked field label instead.
+  const pausedBeforeLock =
+    paused &&
+    sessionState !== null &&
+    typeof sessionState.countdownRemainingMs === 'number' &&
+    !sessionState.targetLabel;
+  const shownCountdownMs = pausedBeforeLock
+    ? (sessionState?.countdownRemainingMs ?? countdownRemainingMs)
+    : countdownRemainingMs;
+  const showCountdown = phase === 'countdown' || pausedBeforeLock;
   const showProgress = live || phase === 'completed';
   const startDisabled = !canStart || arming;
   const stopDisabled = !live || stopping;
-  const pauseDisabled = (phase !== 'active' && phase !== 'paused') || pauseBusy || stopping;
+  const pauseDisabled =
+    (phase !== 'countdown' && phase !== 'active' && phase !== 'paused') || pauseBusy || stopping;
   const speedDisabled = !live;
-  const showCountdown = phase === 'countdown';
-  const countdownSeconds = formatCountdown(countdownRemainingMs);
+  const countdownSeconds = formatCountdown(shownCountdownMs);
+  const lockedLabel =
+    (phase === 'active' || (paused && !pausedBeforeLock)) && sessionState?.targetLabel
+      ? sessionState.targetLabel
+      : null;
+  const lockedHint =
+    (phase === 'active' || (paused && !pausedBeforeLock)) &&
+    sessionState?.lockLevel === 'exact-field' &&
+    !sessionState.targetLabel
+      ? 'field locked'
+      : null;
+
+  let pauseTitle = 'Pause typing';
+  if (paused) pauseTitle = pausedBeforeLock ? 'Continue the countdown' : 'Continue typing';
+  else if (phase === 'countdown') pauseTitle = 'Pause the countdown';
 
   return (
     <footer class={`dock dock--${phase}`} aria-label="Session transport">
@@ -66,6 +92,11 @@ export function TransportDock({
             <span class="status-pill__dot" aria-hidden="true" />
             <span class="status-pill__label">{phase}</span>
           </span>
+          {(lockedLabel || lockedHint) && (
+            <span class="target-chip" title="Locked target">
+              {lockedLabel ?? lockedHint}
+            </span>
+          )}
           {showCountdown && (
             <span
               class="countdown-chip"
@@ -73,16 +104,6 @@ export function TransportDock({
               aria-label={`Countdown remaining: ${countdownSeconds} seconds`}
             >
               {countdownSeconds}s
-            </span>
-          )}
-          {phase === 'active' && sessionState?.targetLabel && (
-            <span class="target-chip" title="Locked target">
-              {sessionState.targetLabel}
-            </span>
-          )}
-          {phase === 'active' && sessionState?.lockLevel === 'exact-field' && !sessionState?.targetLabel && (
-            <span class="target-chip" title="Locked target">
-              field locked
             </span>
           )}
         </div>
@@ -107,30 +128,25 @@ export function TransportDock({
       )}
 
       <div class="dock__speed">
-        <div class="dock__speed-head">
-          <label class="dock__speed-label" for="live-speed-input">
-            Live speed
-          </label>
-          <output class="dock__speed-value" data-testid="live-speed-value" for="live-speed-input">
-            {formatMultiplier(liveSpeed)}
-          </output>
-        </div>
-        <div class="dock__speed-row">
-          <input
-            id="live-speed-input"
-            class="range range--dock"
-            data-testid="live-speed-input"
-            type="range"
-            min={0.5}
-            max={2}
-            step={0.05}
-            value={liveSpeed}
-            disabled={speedDisabled}
-            aria-valuetext={`${formatMultiplier(liveSpeed)} speed`}
-            onInput={(event) => onLiveSpeed(Number(event.currentTarget.value))}
-          />
-          <span class="dock__speed-note">affects remaining unpinned ops</span>
-        </div>
+        <label class="dock__speed-label" for="live-speed-input">
+          Live speed
+        </label>
+        <input
+          id="live-speed-input"
+          class="range range--dock"
+          data-testid="live-speed-input"
+          type="range"
+          min={0.5}
+          max={2}
+          step={0.05}
+          value={liveSpeed}
+          disabled={speedDisabled}
+          aria-valuetext={`${formatMultiplier(liveSpeed)} speed`}
+          onInput={(event) => onLiveSpeed(Number(event.currentTarget.value))}
+        />
+        <output class="dock__speed-value" data-testid="live-speed-value" for="live-speed-input">
+          {formatMultiplier(liveSpeed)}
+        </output>
       </div>
 
       <div class="dock__actions">
@@ -143,29 +159,29 @@ export function TransportDock({
           title={startHint}
         >
           <PlayIcon class="icon icon--sm" />
-          <span>Arm &amp; Start</span>
+          <span>Start</span>
         </button>
         <button
           type="button"
-          class="btn btn--dock dock__btn dock__btn--pause"
+          class={`btn dock__btn dock__btn--pause${paused ? ' btn--continue' : ' btn--secondary'}`}
           data-testid="pause-button"
           onClick={onTogglePause}
           disabled={pauseDisabled}
-          title={paused ? 'Resume typing' : 'Pause typing'}
+          title={pauseTitle}
         >
           {paused ? <PlayIcon class="icon icon--sm" /> : <PauseIcon class="icon icon--sm" />}
-          <span>{paused ? 'Resume' : 'Pause'}</span>
+          <span>{paused ? 'Continue' : 'Pause'}</span>
         </button>
         <button
           type="button"
-          class="btn btn--dock-danger dock__btn dock__btn--stop"
+          class="btn btn--danger dock__btn dock__btn--stop"
           data-testid="stop-button"
           onClick={onStop}
           disabled={stopDisabled}
           title="Stop the session and release the target field"
         >
           <StopIcon class="icon icon--sm" />
-          <span>Stop &amp; Release</span>
+          <span>Stop</span>
         </button>
       </div>
     </footer>

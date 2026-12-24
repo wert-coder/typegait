@@ -161,6 +161,21 @@ function sendToActiveTab(message: BackgroundToContentMessage): Promise<void> {
 }
 
 /**
+ * Routes a keyboard command to the tab that owns the live session when one
+ * is registered, so Pause/Continue works even if focus sits in the side panel
+ * or another browser surface. Falls back to the active tab otherwise.
+ */
+async function sendToSessionOrActiveTab(message: BackgroundToContentMessage): Promise<void> {
+  await ensureRestored();
+  const session = activeSession;
+  if (session) {
+    await safeSendToTab(session.tabId, message);
+    return;
+  }
+  await sendToActiveTab(message);
+}
+
+/**
  * Hard-aborts a registered session from the background:
  * clears the registration first (so later events are no-ops), tells the locked
  * tab to stop, and broadcasts TG_EXTERNAL_ABORT to extension pages.
@@ -316,9 +331,9 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
 if (typeof chrome !== 'undefined' && chrome.commands) {
   chrome.commands.onCommand?.addListener((command: string) => {
     if (command === 'toggle-pause') {
-      void sendToActiveTab({ type: 'TG_TOGGLE_PAUSE' });
+      void sendToSessionOrActiveTab({ type: 'TG_TOGGLE_PAUSE' });
     } else if (command === 'abort-session') {
-      void sendToActiveTab({ type: 'TG_ABORT', reason: 'Emergency shortcut' });
+      void sendToSessionOrActiveTab({ type: 'TG_ABORT', reason: 'Emergency shortcut' });
     }
   });
 }

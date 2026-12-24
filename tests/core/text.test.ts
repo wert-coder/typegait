@@ -39,7 +39,15 @@ describe('constants and presets', () => {
     expect(PROFILE_PRESETS.length).toBeGreaterThanOrEqual(3);
     const ids = PROFILE_PRESETS.map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const required of ['casual', 'average', 'fast', 'careful', 'distracted'] as const) {
+    for (const required of [
+      'casual',
+      'average',
+      'fast',
+      'turbo',
+      'warp',
+      'careful',
+      'distracted',
+    ] as const) {
       expect(ids).toContain(required);
     }
     for (const preset of PROFILE_PRESETS) {
@@ -56,9 +64,14 @@ describe('constants and presets', () => {
     const fast = byId.fast!;
     const casual = byId.casual!;
     const distracted = byId.distracted!;
+    const turbo = byId.turbo!;
+    const warp = byId.warp!;
 
     expect(careful.targetWpm).toBeLessThan(average.targetWpm);
     expect(average.targetWpm).toBeLessThan(fast.targetWpm);
+    expect(fast.targetWpm).toBeLessThan(turbo.targetWpm);
+    expect(turbo.targetWpm).toBeLessThan(warp.targetWpm);
+    expect(warp.targetWpm).toBe(1000);
     expect(distracted.targetWpm).toBeLessThan(average.targetWpm);
 
     expect(careful.mistakeRatePer100Chars).toBeLessThan(average.mistakeRatePer100Chars);
@@ -255,7 +268,7 @@ describe('getTimingIssues', () => {
     expect(
       getTimingIssues(
         cloneTiming({
-          targetWpm: 160,
+          targetWpm: 2000,
           targetDurationMs: 3_600_000,
           countdownSec: 15,
           mistakeRatePer100Chars: 10,
@@ -265,8 +278,8 @@ describe('getTimingIssues', () => {
           pauseScale: 2,
           punctuationSlowdown: 3,
           distractionRatePer100Words: 50,
-          activeDelayBoundsMs: { minMs: 5, maxMs: 5000 },
-          backspaceIntervalMs: { minMs: 5, maxMs: 5000 },
+          activeDelayBoundsMs: { minMs: 1, maxMs: 5000 },
+          backspaceIntervalMs: { minMs: 1, maxMs: 5000 },
           detectionDelayMs: { minMs: 0, maxMs: 30_000 },
           commaPauseMs: { minMs: 0, maxMs: 60_000 },
           sentencePauseMs: { minMs: 0, maxMs: 60_000 },
@@ -285,7 +298,7 @@ describe('getTimingIssues', () => {
 
   const scalarCases: Array<[keyof TimingConfig, number, RegExp]> = [
     ['targetWpm', 5, /targetWpm/],
-    ['targetWpm', 200, /targetWpm/],
+    ['targetWpm', 2001, /targetWpm/],
     ['targetWpm', Number.NaN, /targetWpm/],
     ['targetDurationMs', 100, /targetDurationMs/],
     ['targetDurationMs', 4_000_000, /targetDurationMs/],
@@ -319,8 +332,11 @@ describe('getTimingIssues', () => {
     const badMinOverMax = cloneTiming({ activeDelayBoundsMs: { minMs: 300, maxMs: 100 } });
     expect(getTimingIssues(badMinOverMax).join(' ')).toMatch(/activeDelayBoundsMs/);
 
-    const tooSmallMin = cloneTiming({ activeDelayBoundsMs: { minMs: 1, maxMs: 300 } });
+    const tooSmallMin = cloneTiming({ activeDelayBoundsMs: { minMs: 0, maxMs: 300 } });
     expect(getTimingIssues(tooSmallMin).join(' ')).toMatch(/activeDelayBoundsMs/);
+
+    const tooSmallBackspace = cloneTiming({ backspaceIntervalMs: { minMs: 0, maxMs: 300 } });
+    expect(getTimingIssues(tooSmallBackspace).join(' ')).toMatch(/backspaceIntervalMs/);
 
     const tooLargeMax = cloneTiming({ backspaceIntervalMs: { minMs: 50, maxMs: 99_999 } });
     expect(getTimingIssues(tooLargeMax).join(' ')).toMatch(/backspaceIntervalMs/);
@@ -347,7 +363,7 @@ describe('getTimingIssues', () => {
 
   it('reports multiple issues at once and rejects missing configs', () => {
     const issues = getTimingIssues(
-      cloneTiming({ targetWpm: 999, pauseScale: 10, rhythmVariation: -3 }),
+      cloneTiming({ targetWpm: 2500, pauseScale: 10, rhythmVariation: -3 }),
     );
     expect(issues.length).toBeGreaterThanOrEqual(3);
     expect(() => getTimingIssues(null as unknown as TimingConfig)).not.toThrow();
@@ -358,7 +374,7 @@ describe('getTimingIssues', () => {
     expect(getTimingIssues(cloneTiming({ mode: 'wpm', targetDurationMs: 1 })).join(' ')).toMatch(
       /targetDurationMs/,
     );
-    expect(getTimingIssues(cloneTiming({ mode: 'duration', targetWpm: 500 })).join(' ')).toMatch(
+    expect(getTimingIssues(cloneTiming({ mode: 'duration', targetWpm: 2500 })).join(' ')).toMatch(
       /targetWpm/,
     );
   });

@@ -433,7 +433,13 @@ export function useSession(): SessionController {
   const togglePause = useCallback(async (): Promise<void> => {
     const current = phaseRef.current;
     const tabId = targetTabIdRef.current;
-    if ((current !== 'active' && current !== 'paused') || tabId === null || pauseBusyRef.current) return;
+    if (
+      (current !== 'countdown' && current !== 'active' && current !== 'paused') ||
+      tabId === null ||
+      pauseBusyRef.current
+    ) {
+      return;
+    }
 
     pauseBusyRef.current = true;
     setPauseBusy(true);

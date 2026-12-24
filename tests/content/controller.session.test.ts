@@ -533,7 +533,7 @@ describe('pause and resume', () => {
     expect(state.elapsedMs).toBe(350);
     expect(state.metrics).toEqual({ mistakesCorrected: 0, backspaces: 0, typedOps: 0 });
     expect(hudStatus()).toBe('Paused · input[type=text] · 0/2');
-    expect(hudEl('hud-pause').textContent).toBe('Resume');
+    expect(hudEl('hud-pause').textContent).toBe('Continue');
     expect(hudEl('hud-pause').getAttribute('aria-pressed')).toBe('true');
     expect(stateMessages(mock).length).toBe(beforePause + 1); // immediate emission
 
@@ -590,30 +590,75 @@ describe('pause and resume', () => {
     expect(lastState(mock)!.phase).toBe('completed');
   });
 
-  it('ignores pause during countdown and after terminal phases', async () => {
-    addInput({ focus: true });
-    arm([typeOp('a', 50)], { countdownMs: 1000 });
-    const countBefore = mock.allMessages.length;
-    const duringCountdown = send(controller, { type: 'TG_TOGGLE_PAUSE' });
-    expect(duringCountdown.response).toEqual({ ok: false, phase: 'countdown', ignored: true });
+  it('pauses and continues during countdown without losing the frozen remainder', async () => {
+    const input = addInput({ focus: true });
+    const response = arm([typeOp('a', 50)], { countdownMs: 1000 });
+    expect(response.ok).toBe(true);
     expect(controller.getPhase()).toBe('countdown');
-    expect(mock.allMessages.length).toBe(countBefore);
-    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(true);
+    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(false);
 
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(300);
+    const pause = send(controller, { type: 'TG_TOGGLE_PAUSE' });
+    expect(pause.response).toEqual({ ok: true, phase: 'paused' });
+    expect(controller.getPhase()).toBe('paused');
+    let state = lastState(mock)!;
+    expect(state.phase).toBe('paused');
+    expect(state.countdownRemainingMs).toBeGreaterThanOrEqual(650);
+    expect(state.countdownRemainingMs).toBeLessThanOrEqual(700);
+    expect(hudStatus()).toBe('Paused before start');
+    expect(hudEl('hud-pause').textContent).toBe('Continue');
+    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(input);
+
+    // The countdown stays frozen for far longer than its original remainder.
+    const countFrozen = stateMessages(mock).length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(controller.getPhase()).toBe('paused');
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+    expect(stateMessages(mock).length).toBe(countFrozen);
+    expect(controller.getState()!.countdownRemainingMs).toBeGreaterThanOrEqual(650);
+
+    // Continue restarts the countdown from the frozen remainder, then locks.
+    const resume = send(controller, { type: 'TG_TOGGLE_PAUSE' });
+    expect(resume.response).toEqual({ ok: true, phase: 'countdown' });
+    state = lastState(mock)!;
+    expect(state.phase).toBe('countdown');
+    expect(state.countdownRemainingMs).toBeGreaterThanOrEqual(650);
+    expect(hudEl('hud-pause').textContent).toBe('Pause');
+
+    await vi.advanceTimersByTimeAsync(640);
+    expect(controller.getPhase()).toBe('countdown');
+    expect(input.value).toBe('');
+    await vi.advanceTimersByTimeAsync(80);
     expect(controller.getPhase()).toBe('active');
-    const beforeActive = stateMessages(mock).length;
-    const duringActive = send(controller, { type: 'TG_TOGGLE_PAUSE' });
-    expect(duringActive.response).toEqual({ ok: true, phase: 'paused' });
-    expect(stateMessages(mock).length).toBe(beforeActive + 1);
-    send(controller, { type: 'TG_TOGGLE_PAUSE' });
+
     await vi.advanceTimersByTimeAsync(INITIAL_SETTLE_MS + 50);
+    expect(input.value).toBe('a');
     expect(lastState(mock)!.phase).toBe('completed');
 
     const afterTerminal = send(controller, { type: 'TG_TOGGLE_PAUSE' });
     expect(afterTerminal.response).toEqual({ ok: false, phase: 'completed', ignored: true });
     expect(controller.getPhase()).toBe('completed');
     expect(lastState(mock)!.phase).toBe('completed');
+    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('pauses and continues while active, then ignores pause after terminal phases', async () => {
+    await startActive([typeOp('a', 50)], { countdownMs: 0 });
+    const beforeActive = stateMessages(mock).length;
+    const duringActive = send(controller, { type: 'TG_TOGGLE_PAUSE' });
+    expect(duringActive.response).toEqual({ ok: true, phase: 'paused' });
+    expect(stateMessages(mock).length).toBe(beforeActive + 1);
+    expect(hudEl('hud-pause').textContent).toBe('Continue');
+    expect(hudStatus()).toContain('Paused');
+    send(controller, { type: 'TG_TOGGLE_PAUSE' });
+    expect(hudEl('hud-pause').textContent).toBe('Pause');
+    await vi.advanceTimersByTimeAsync(INITIAL_SETTLE_MS + 50);
+    expect(lastState(mock)!.phase).toBe('completed');
+
+    const afterTerminal = send(controller, { type: 'TG_TOGGLE_PAUSE' });
+    expect(afterTerminal.response).toEqual({ ok: false, phase: 'completed', ignored: true });
     expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(true);
   });
 

@@ -172,6 +172,8 @@ export type ProfileId =
   | 'casual'
   | 'average'
   | 'fast'
+  | 'turbo'
+  | 'warp'
   | 'careful'
   | 'distracted'
   | 'custom';

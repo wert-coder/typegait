@@ -180,6 +180,8 @@ export class ContentController {
   private scheduler: TimingScheduler | null = null;
   private generation = 0;
   private applying = false;
+  /** True while a pause was requested during countdown, before any target lock. */
+  private pausedBeforeLock = false;
 
   private countdownTimer: ReturnType<typeof setTimeout> | null = null;
   private countdownEndsAt = 0;
@@ -304,6 +306,7 @@ export class ContentController {
     this.metrics = emptyMetrics();
     this.lastEmitAt = 0;
     this.opsSinceEmit = 0;
+    this.pausedBeforeLock = false;
     this.scheduler = new TimingScheduler(() => this.now());
 
     this.attachSafetyListeners();
@@ -482,8 +485,24 @@ export class ContentController {
   /* ---------------------------------------------------------------------- */
 
   togglePause(): { ok: boolean; phase: AnyPhase; ignored?: boolean } {
+    if (this.phase === 'countdown') {
+      // Pause before a target is locked: freeze the countdown remainder. No
+      // field is locked yet, so nothing needs re-verification when continuing.
+      const remaining = Math.max(0, this.countdownEndsAt - this.now());
+      if (this.countdownTimer !== null) {
+        clearTimeout(this.countdownTimer);
+        this.countdownTimer = null;
+      }
+      this.countdownRemainingMs = remaining;
+      this.pausedBeforeLock = true;
+      this.phase = 'paused';
+      this.updateHud();
+      this.emitStateNow();
+      return { ok: true, phase: 'paused' };
+    }
     if (this.phase === 'active') {
       this.pauseActiveTiming();
+      this.pausedBeforeLock = false;
       this.phase = 'paused';
       this.scheduler?.pause();
       this.updateHud();
@@ -491,6 +510,19 @@ export class ContentController {
       return { ok: true, phase: 'paused' };
     }
     if (this.phase === 'paused') {
+      if (this.pausedBeforeLock) {
+        // Continue the countdown from its frozen remainder; capture still
+        // happens only at countdown end, exactly like a fresh session.
+        const remaining = Math.max(0, this.countdownRemainingMs ?? 0);
+        this.pausedBeforeLock = false;
+        this.phase = 'countdown';
+        this.countdownRemainingMs = remaining;
+        this.countdownEndsAt = this.now() + remaining;
+        this.startCountdown();
+        this.updateHud();
+        this.emitStateNow();
+        return { ok: true, phase: 'countdown' };
+      }
       // Re-verify lock/caret before continuing.
       const failure = this.guardLock();
       if (failure) {
@@ -564,6 +596,7 @@ export class ContentController {
 
     this.phase = phase;
     this.countdownRemainingMs = undefined;
+    this.pausedBeforeLock = false;
     this.reasonCode = reasonCode;
     this.message = message;
 
@@ -613,6 +646,7 @@ export class ContentController {
     this.currentOpIndex = 0;
     this.countdownRemainingMs = undefined;
     this.countdownEndsAt = 0;
+    this.pausedBeforeLock = false;
     this.targetLabel = undefined;
     this.lockedTarget = null;
     this.adapter = null;
@@ -673,7 +707,7 @@ export class ContentController {
       metrics: { ...this.metrics },
       updatedAt: this.now(),
     };
-    if (phase === 'countdown') {
+    if (phase === 'countdown' || (phase === 'paused' && this.pausedBeforeLock)) {
       state.countdownRemainingMs = Math.max(0, Math.round(this.countdownRemainingMs ?? 0));
     }
     if (this.targetLabel !== undefined) state.targetLabel = this.targetLabel;

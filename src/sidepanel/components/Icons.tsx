@@ -7,11 +7,9 @@ interface IconProps {
 export function LogoMark({ class: cls }: IconProps) {
   return (
     <svg class={cls ?? 'logo-mark'} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <rect class="logo-mark__tile" x="1" y="1" width="30" height="30" rx="9" />
-      <rect class="logo-mark__bar" x="7.5" y="17" width="3" height="8" rx="1.5" />
-      <rect class="logo-mark__bar" x="12.75" y="12.5" width="3" height="12.5" rx="1.5" />
-      <rect class="logo-mark__bar" x="18" y="8" width="3" height="17" rx="1.5" />
-      <circle class="logo-mark__dot" cx="24.6" cy="22.6" r="2.4" />
+      <rect class="logo-mark__tile" x="1" y="1" width="30" height="30" rx="8" />
+      <path class="logo-mark__t" d="M8 8.6h16v3.7h-6.1v11.9h-3.8V12.3H8V8.6Z" />
+      <rect class="logo-mark__cursor" x="19.6" y="19.6" width="5.2" height="5.2" rx="1.1" />
     </svg>
   );
 }
@@ -155,6 +153,14 @@ export function TypoIcon({ class: cls }: IconProps) {
       <path d="M5 18.5 10.2 6h1.6L17 18.5" />
       <path d="M7.2 14.2h7.6" />
       <path d="M19 5.5l1.8 2.4M20.8 5.5 19 7.9" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ class: cls }: IconProps) {
+  return (
+    <svg {...baseProps(cls)}>
+      <path d="M5.2 12.6l4.3 4.3L18.9 7.4" />
     </svg>
   );
 }

@@ -1,7 +1,7 @@
 # Typegait Compatibility Matrix
 
 **Status date:** 2026-12-24
-**Implementation status:** v0.1.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md). The Playwright Chromium run on 2026-12-24 against the built unpacked extension covers the fixture paths marked Verified below; other rows reflect implemented behavior checked by unit, jsdom, or mocked-background tests, or remain manual checks. Compatibility on arbitrary real sites remains best-effort and is not exhaustively verified.
+**Implementation status:** v0.1.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md). The Playwright Chromium run on 2026-12-24 against the built unpacked extension covers the fixture paths marked Verified below, including Warp (1,000 WPM) and 2,000 WPM exact completion, side-panel and HUD Pause/Continue, and countdown pause/Continue before any field is locked; other rows reflect implemented behavior checked by unit, jsdom, or mocked-background tests, or remain manual checks. Compatibility on arbitrary real sites remains best-effort and is not exhaustively verified.
 
 ## Status definitions
 
@@ -83,11 +83,11 @@ Even for Target adapters, a session aborts instead of forcing a result when:
 - the page hides, disables, detaches, or re-renders the field mid-session;
 - the page navigates (including some single-page route changes) or the tab loses focus.
 
-These are safety aborts, not corruption. The user fixes the field and re-arms if appropriate.
+These are safety aborts, not corruption. The user fixes the field and starts a new session if appropriate.
 
 ## Verification status and observed coverage
 
-Local verification on 2026-12-24: `npm run verify` passed (strict typecheck, 308 Vitest tests in 11 files, build); `npm run test:e2e` passed 14 Playwright tests in Chromium against the built unpacked extension; `npm run package` produced `release/typegait-0.1.0.zip`. The browser E2E scope is the fixture page's text input (clean, with mistakes/rewinds, and existing content at a mid-field caret), multiline textarea, plain contenteditable, HUD pause/resume and Stop, live speed trim, focus-change and tab-switch aborts, capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm, and smoke checks. The table below separates those observed browser results from unit/jsdom coverage and remaining manual checks.
+Local verification on 2026-12-24: `npm run verify` passed (strict typecheck, 316 Vitest tests in 12 files, build); `npm run test:e2e` passed 17 Playwright tests in Chromium against the built unpacked extension; `npm run package` produced `release/typegait-0.1.0.zip`. The browser E2E scope is the fixture page's text input (clean, with mistakes/rewinds, existing content at a mid-field caret, Warp 1,000 WPM, and the 2,000 WPM ceiling), multiline textarea, plain contenteditable, HUD Pause/Continue and Stop, side-panel Pause/Continue while active (with the panel tab in the background), countdown Pause/Continue before lock, live speed trim, focus-change and tab-switch aborts, capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm, and smoke checks. The table below separates those observed browser results from unit/jsdom coverage and remaining manual checks.
 
 | Fixture / check | Expected result | Status |
 | --- | --- | --- |
@@ -116,9 +116,13 @@ Local verification on 2026-12-24: `npm run verify` passed (strict typecheck, 308
 | Canvas editor | Not selectable; capture rejects in phase `error` | Eligibility logic covered by Vitest/jsdom; browser E2E pending |
 | `file://` page and `chrome://` page | Content script cannot be injected; no session starts | Not injectable by permission design; manual browser check pending |
 | HUD Stop button | Aborts session, locks partial text, other field untouched | Verified in Playwright E2E |
-| HUD pause/resume | Freezes typing while paused; resuming completes exact text | Verified in Playwright E2E |
+| Fast pacing: Warp preset (1,000 WPM) and custom 2,000 WPM ceiling | Plan is feasible and reports the target WPM; typing completes exactly in the locked field with no edits elsewhere | Verified in Playwright E2E (Warp preset and 2,000 WPM ceiling); Turbo (350 WPM) and fast-target feasibility at 350/1,000/2,000 WPM covered by Vitest core tests |
+| HUD Pause/Continue | Freezes typing while paused; the paused HUD control reads **Continue**; continuing completes exact text | Verified in Playwright E2E |
+| Side-panel Pause/Continue while typing | Panel dock reads **Continue** while paused (panel tab in the background so focus stays on the target field); continuing completes exact text; live speed trim stays available | Verified in Playwright E2E |
+| Countdown pause/Continue before lock | Freezes the remaining countdown with no field captured or locked; **Continue** restarts the frozen remainder, then capture and typing complete exactly | Verified in Playwright E2E |
+| Keyboard shortcut routing (Alt+Shift+P / Alt+Shift+X) | Commands reach the registered active-session tab when one exists, falling back to the active tab | Command routing covered by mocked-background Vitest tests; real browser shortcut dispatch and rebinding are manual checks |
 | Extension smoke path | Service worker loads, side panel renders manifest name and live plan summary | Verified in Playwright E2E |
 
-Manual checks still pending or partial: unpacked load in branded Chrome and Edge, browser-chrome refusal, shortcut rebinding at `chrome://extensions/shortcuts`, inspecting storage contents during and after a session, and real-site hardening beyond the fixture page (including email and non-input existing-content behavior in a browser). Automated checks observed locally are recorded in [DEVLOG.md](DEVLOG.md).
+Manual checks still pending or partial: unpacked load in branded Chrome and Edge, browser-chrome refusal, live keyboard shortcuts and shortcut rebinding at `chrome://extensions/shortcuts`, inspecting storage contents during and after a session, and real-site hardening beyond the fixture page (including email and non-input existing-content behavior in a browser). Automated checks observed locally are recorded in [DEVLOG.md](DEVLOG.md).
 
 When compatibility findings are recorded later, summarize test fixture behavior in this document. Do not commit raw logs, terminal captures, HAR files, or screenshots containing personal, account, or device data.

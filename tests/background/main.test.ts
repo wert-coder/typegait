@@ -532,6 +532,26 @@ describe('background: keyboard commands', () => {
     });
   });
 
+  it('routes commands to the registered session tab even when another tab is active', async () => {
+    await loadBackground();
+    await startSession(7, 2, 's-keys', 'active');
+    mock.sendMessageToTab.mockClear();
+    mock.queryTabs.mockClear();
+
+    mock.events.onCommand.emit('toggle-pause', { id: 42 });
+    await settle();
+    expect(mock.queryTabs).not.toHaveBeenCalled();
+    expect(mock.sendMessageToTab).toHaveBeenLastCalledWith(7, { type: 'TG_TOGGLE_PAUSE' });
+
+    mock.events.onCommand.emit('abort-session', { id: 42 });
+    await settle();
+    expect(mock.queryTabs).not.toHaveBeenCalled();
+    expect(mock.sendMessageToTab).toHaveBeenLastCalledWith(7, {
+      type: 'TG_ABORT',
+      reason: 'Emergency shortcut',
+    });
+  });
+
   it('ignores unknown commands', async () => {
     await loadBackground();
     mock.events.onCommand.emit('something-else', { id: 42 });

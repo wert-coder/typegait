@@ -3,7 +3,7 @@
   "name": "Typegait",
   "short_name": "Typegait",
   "version": "0.1.0",
-  "description": "Simulates human typing rhythm, pauses and corrections into one locked field you choose.",
+  "description": "Types text into one locked field with human-paced timing, pauses and corrections — up to 2,000 WPM.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],
@@ -33,7 +33,7 @@
       "suggested_key": {
         "default": "Alt+Shift+P"
       },
-      "description": "Pause or resume the active Typegait session"
+      "description": "Pause or continue the active Typegait session"
     },
     "abort-session": {
       "suggested_key": {

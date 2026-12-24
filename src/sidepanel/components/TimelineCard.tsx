@@ -26,6 +26,7 @@ function pauseTime(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}.${tenths}`;
 }
 
+/** Collapsible timeline editor: slip/rewind toggles and per-pause duration pins. */
 export function TimelineCard({
   plan,
   disabledEventIds,
@@ -48,13 +49,13 @@ export function TimelineCard({
     : 'no plan yet';
 
   return (
-    <details class="details timeline" data-testid="timeline-section" open>
+    <details class="details timeline" data-testid="timeline-section">
       <summary class="details__summary">
         <span class="details__heading">
-          <span class="eyebrow eyebrow--inline">04 · Timeline</span>
-          <span class="details__meta details__meta--strong">{summaryMeta}</span>
+          <span class="details__title">Timeline</span>
+          <span class="details__meta">{summaryMeta}</span>
         </span>
-        <ChevronIcon class="icon icon--xs details__chevron" />
+        <ChevronIcon class="icon icon--sm details__chevron" />
       </summary>
 
       <div class="details__body timeline__body">
@@ -67,7 +68,7 @@ export function TimelineCard({
             {events.length === 0 ? (
               <p class="empty" data-testid="events-empty">
                 {plan
-                  ? 'No mistakes or rewinds scheduled for this plan.'
+                  ? 'No slips or rewinds in this plan.'
                   : 'Events appear once a plan is ready.'}
               </p>
             ) : (
@@ -119,12 +120,12 @@ export function TimelineCard({
         <div class="timeline-block">
           <div class="timeline-block__head">
             <h3 class="timeline-block__title">Pauses</h3>
-            <span class="timeline-block__hint">Edit ms to pin · Reset to unpin</span>
+            <span class="timeline-block__hint">Edit ms to pin · reset to unpin</span>
           </div>
           <div data-testid="pause-list" class="timeline-list-wrap">
             {pauses.length === 0 ? (
               <p class="empty" data-testid="pauses-empty">
-                {plan ? 'No pauses scheduled for this plan.' : 'Pauses appear once a plan is ready.'}
+                {plan ? 'No pauses in this plan.' : 'Pauses appear once a plan is ready.'}
               </p>
             ) : (
               <ul class="pause-list">
@@ -177,19 +178,19 @@ export function TimelineCard({
                           {isPinned && (
                             <button
                               type="button"
-                              class="btn btn--quiet btn--xxs"
+                              class="btn btn--ghost btn--xxs"
                               data-testid={`pause-reset-${op.id}`}
                               disabled={locked}
                               title="Reset this pause to the planned delay"
                               onClick={() => onPinReset(op.id)}
                             >
-                              Reset pin
+                              Reset
                             </button>
                           )}
                         </div>
                       </div>
                       {draftError && (
-                        <p class="field__error pause-row__error" id={`${op.id}-pin-error`} role="alert">
+                        <p class="field-error pause-row__error" id={`${op.id}-pin-error`} role="alert">
                           {draftError}
                         </p>
                       )}

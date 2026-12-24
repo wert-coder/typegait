@@ -1,6 +1,6 @@
 # Typegait Product and Build Plan
 
-**Version:** v0.1.0 (implemented and locally verified)
+**Version:** v0.1.0 (implemented and locally verified; includes fast pacing up to 2,000 WPM, countdown pause/Continue, and the compact dark side panel)
 **Status date:** 2026-12-24
 **Scope of this document:** revised product, engineering, and release plan for the first deliverable: a Chromium Manifest V3 extension. It reflects the decisions recorded in the ADRs and the frozen interfaces in [CONTRACTS.md](CONTRACTS.md).
 
@@ -27,12 +27,12 @@ The product is built around seven invariants:
 **End-to-end flow.**
 
 1. The user pins Typegait and clicks its toolbar icon. The side panel opens.
-2. The user pastes text and either selects a profile (`casual`, `average`, `fast`, `careful`, `distracted`) or edits timing directly in the Timing Studio.
-3. The side panel shows a plan summary: speed, wall time, feasibility warnings, event counts, and an editable timeline. Infeasible targets are surfaced before arming, with the feasible range.
-4. The user clicks **Arm & Start**. The content script is injected into the active tab if it is not already present, and the session enters the countdown phase.
-5. During the countdown, the user clicks the target field. The countdown is the window in which focus may still move freely.
+2. The user pastes text and either selects a preset (`careful`, `distracted`, `casual`, `average`, `fast`, `turbo`, `warp` — listed slowest to fastest) or edits timing directly in the Timing Studio. Target speed can be set anywhere from 10 to 2,000 WPM, or planned by total duration.
+3. The side panel shows a plan summary: ETA including countdown, active WPM, mistakes/rewinds, steps, feasibility warnings, and an editable timeline. Infeasible targets are surfaced before starting, with the feasible range.
+4. The user clicks **Start**. The content script is injected into the active tab if it is not already present, and the session enters the countdown phase.
+5. During the countdown, the user clicks the target field. The countdown is the window in which focus may still move freely. Pausing during the countdown freezes its remaining time before any field is locked; **Continue** restarts the countdown from the frozen remainder.
 6. When the countdown reaches zero, the focused element is captured and validated. If it is eligible (existing content is allowed when the caret is collapsed), it is locked and typing starts at the captured caret. If not, the session ends in phase `error` with the rejection's reason code and no edits.
-7. While typing, the user can pause or resume, adjust live speed trim (0.5x-2.0x), or abort using the side panel, the in-page HUD, or the keyboard commands Alt+Shift+P and Alt+Shift+X.
+7. While typing, the user can pause/continue, adjust live speed trim (0.5x-2.0x), or stop using the side panel, the in-page HUD, or the keyboard commands Alt+Shift+P (pause/continue) and Alt+Shift+X (abort). Paused controls read **Continue** on both the panel and HUD.
 8. On success, the typed segment equals the pasted text and the whole field equals its captured initial content with that text inserted at the locked caret (an empty field contains the pasted text exactly). On abort, the session ends, partial text already applied remains in the field, and the user must fix it and re-arm.
 
 ## 3. Scope
@@ -45,7 +45,8 @@ The product is built around seven invariants:
 - Programmatically injected content script with idempotent initialization, an in-page HUD in an open shadow root, countdown capture, exact-field lock, guards, DOM adapters, and read-back verification.
 - Target adapters: `<input>` types `text`, `search`, `email`, `url`, `tel`; `<textarea>`; plain `contenteditable`.
 - Background service worker supervising the active session across tab and window changes, opening the side panel from the action, and routing keyboard commands.
-- Timing Studio, profiles, deterministic seed, timeline event toggles, per-pause pins with reset, and live speed trim.
+- Timing Studio, profiles (including Turbo 350 WPM and Warp 1,000 WPM; custom targets up to 2,000 WPM), deterministic seed, timeline event toggles, per-pause pins with reset, and live speed trim.
+- Pause and **Continue** during both the countdown (before lock) and active typing (over the locked field), consistent across side panel, HUD, and keyboard command.
 - Build, unit test, E2E test, verification, and packaging scripts declared in `package.json`.
 - Documentation: plan, safety, architecture, compatibility, ADRs, and engineering log.
 
@@ -79,31 +80,32 @@ The product is built around seven invariants:
 
 ### 4.2 Timing Studio (side panel)
 
-- **Profiles:** `casual`, `average`, `fast`, `careful`, `distracted`, plus `custom`.
-- **Speed mode (`wpm`):** editable target WPM; active typing time is solved to hit it within bounds.
+- **Profiles (slowest to fastest in the UI):** `careful` (36 WPM), `distracted` (42), `casual` (48), `average` (62), `fast` (140), `turbo` (350), `warp` (1,000), plus `custom`.
+- **Speed mode (`wpm`):** editable target WPM from 10 to 2,000 with a logarithmic slider and numeric field; active typing time is solved to hit it within bounds (active delay floor 1 ms, backspace interval floor 2 ms). Warp and 2,000 WPM plans are feasible for minute-scale text.
 - **Duration mode (`duration`):** editable total duration in `mm:ss`; unpinned operations are scaled by one common factor, and the feasible minimum/maximum range is shown.
 - **Editable fundamentals:** countdown seconds, mistake rate per 100 input characters, rewind rate per 100 input words, pause scale.
 - **Advanced numeric fields and ranges:** active key-delay bounds, backspace interval, detection delay, comma/sentence/paragraph/distraction pauses, distraction rate, rhythm variation, punctuation slowdown, immediate-correction ratio.
 - **Timeline and overrides:** per-event toggles, per-pause pin overrides with individual reset, live preview of event counts and warnings.
 - **Deterministic seed:** editable numeric seed passed to the engine.
 - **Live speed trim:** 0.5x-2.0x while countdown, active, or paused; scales delays that have not yet elapsed (the un-elapsed remainder of the current unpinned wait and later unpinned waits); pinned waits are never scaled.
-- **Preview and errors:** plan summary (active WPM, wall WPM, active/wall time, mistake/rewind counts, feasibility) and a visible error banner for invalid text or timing.
-- **Transport:** Arm & Start, Pause/Resume, Stop & Release, and status pill reflecting `countdown`, `active`, `paused`, `completed`, `aborted`, or `error`.
+- **Preview and errors:** compact plan card showing ETA including countdown, active WPM, mistakes/rewinds, character/word/step counts, and feasibility, plus inline warnings and a visible error banner for invalid text or timing.
+- **Transport:** sticky dark dock with **Start**, **Pause**/**Continue**, and **Stop**, phase pill, locked-target/countdown chips, progress bar, live speed slider, and status text. The pause control is enabled during countdown, active, and paused and reads **Continue** whenever the session is paused. The panel uses dark slate surfaces with teal primary actions matching the HUD.
 - Required test ids are listed in [CONTRACTS.md](CONTRACTS.md).
 
 ### 4.3 Safety and execution (`src/content`)
 
 - Programmatic injection with idempotent initialization.
-- HUD rendered in an open shadow root on host `#typegait-hud-host`, with status, pause/resume, and Stop controls (`hud-status`, `hud-pause`, `hud-stop`).
+- HUD rendered in an open shadow root on host `#typegait-hud-host`, with status, Pause/Continue, Stop, and post-session Dismiss controls (`hud-status`, `hud-pause`, `hud-stop`, `hud-dismiss`). Paused HUD controls read **Continue** on dark slate/amber surfaces.
 - Editable countdown, followed by atomic target capture and eligibility validation. Capture/preflight rejection ends in phase `error` with zero edits; existing content is allowed and preserved.
+- Countdown pause freezes the remaining countdown before any lock and reports it in `SessionState.countdownRemainingMs`; Continue restarts the countdown from that remainder. Active pause freezes the remaining wait over the locked field; Continue resumes it with guards still armed.
 - Exact-field lock, guard checks, abort handling, and strict whole-field read-back verification (`prefix + typedSegment + suffix`; email: whole value only).
-- Pause/resume freezes and resumes remaining delay; live speed changes scale delays that have not yet elapsed (un-elapsed remainder of the current unpinned wait and later waits) and never pinned waits.
+- Live speed changes scale delays that have not yet elapsed (un-elapsed remainder of the current unpinned wait and later waits) and never pinned waits.
 - Full design in [SAFETY.md](SAFETY.md).
 
 ### 4.4 Extension shell (`src/background`, manifest)
 
 - Opens the side panel when the toolbar action is clicked.
-- Routes `toggle-pause` and `abort-session` commands to the active tab.
+- Routes `toggle-pause` and `abort-session` commands to the registered active-session tab when one is registered, falling back to the active tab otherwise.
 - Watches tab activation, tab removal, tab load, and window focus loss while a session record exists in `chrome.storage.session`, aborting the locked tab and broadcasting `TG_EXTERNAL_ABORT` to extension pages.
 - Minimal permissions; no network; no page-content storage. See [ADR-0004](ADR/0004-extension-permissions-and-privacy.md).
 
@@ -117,7 +119,7 @@ Side panel (Preact + core engine)
     v
 Background service worker (supervisor, action, commands)
     | watches tab/window events via chrome.storage.session record
-    | routes pause/abort to the locked tab
+    | routes pause/abort to the registered session tab first
     v
 Content script in the page (isolated world)
     | HUD in open shadow root, session controller, guards, adapters
@@ -180,7 +182,8 @@ Full detail is in [SAFETY.md](SAFETY.md). Summary:
 - Before and after every wait, the controller re-checks that the page is visible, the tab/window has not changed, the target is still connected, editable, visible, and focused, and the caret/selection is exactly where the plan expects.
 - Every edit is applied through the adapter and read back synchronously; any mismatch aborts with `verification-failed`. For normal inputs, textareas, and `contenteditable`, adapters attempt a native editing command and, only if the field state is still unchanged, a synthetic fallback that dispatches an input event. Textarea line breaks skip the native command and use the verified fallback directly; email inputs use native commands only and require exactly one atom inserted or deleted structurally. Each attempt is verified and a mismatch is never forced or retried.
 - Physical or unexpected typing, paste, or drop triggers an abort. Page navigation, hidden page, and tab/window changes trigger an abort via in-page listeners and the background supervisor.
-- All aborts and capture/preflight errors are terminal. Typegait never auto-resumes into another field and never auto-retries. Re-arming is an explicit user action.
+- Pausing during the countdown (before lock) freezes the remaining countdown; Continue restarts it with no field locked yet. Pausing while active freezes the remaining wait with the target still locked and guards still active; Continue resumes. Guards, visibility, navigation, and supervisor aborts still apply while paused.
+- All aborts and capture/preflight errors are terminal. Typegait never auto-resumes into another field and never auto-retries after an abort or error. Continuing a paused session is an explicit user action, and starting a new session requires a fresh explicit Start.
 - All abort reason codes live in `src/shared/messages.ts`: `user`, `lock-lost`, `focus-change`, `target-gone`, `target-readonly`, `selection-moved`, `navigation`, `visibility-hidden`, `input-detected`, `unsupported-target`, `verification-failed`, `tab-or-window-changed`, `timeout`, `error`, `external`.
 
 ## 8. Milestones and status
@@ -189,27 +192,27 @@ Status as of 2026-12-24 after local verification. `[x]` means implemented and ve
 
 - [x] **Planning and design** - product plan, naming decision, safety default, Timing Studio design, ADRs, and frozen contracts.
 - [x] **Repository bootstrap** - repository initialized locally on `main`, private remote configured, and commits pushed.
-- [x] **Core engine** - implemented; 107 Vitest core tests pass.
-- [x] **Content script, DOM adapters, lock and safety** - implemented; 179 Vitest/jsdom content tests pass.
-- [x] **Side panel UI and Timing Studio** - implemented; exercised through the Playwright browser suite.
-- [x] **Background supervisor, build, packaging, and test scaffolding** - implemented; 22 background tests pass, and typecheck, build, and package succeed.
-- [x] **End-to-end verification in a Playwright Chromium browser** - 14 tests pass against the built unpacked extension for the fixture scope listed in section 11. The full compatibility matrix is not exhausted by E2E.
+- [x] **Core engine** - implemented; 109 Vitest core tests pass, including fast-target feasibility at 350, 1,000, and 2,000 WPM and the Turbo/Warp presets.
+- [x] **Content script, DOM adapters, lock and safety** - implemented; 180 Vitest/jsdom content tests pass, including countdown pause/Continue and HUD Continue labels.
+- [x] **Side panel UI and Timing Studio** - redesigned compact dark panel with logarithmic speed slider, slow-to-fast presets, plan card, and sticky Continue-aware dock; 4 side-panel status/progress unit tests pass, and the UI flow is exercised through the Playwright browser suite.
+- [x] **Background supervisor, build, packaging, and test scaffolding** - implemented; 23 background tests pass, including session-tab-first command routing, and typecheck, build, and package succeed.
+- [x] **End-to-end verification in a Playwright Chromium browser** - 17 tests pass against the built unpacked extension for the fixture scope listed in section 11, including Warp 1,000 WPM and 2,000 WPM exact typing, side-panel Pause/Continue, and countdown pause/Continue. The full compatibility matrix is not exhausted by E2E.
 - [x] **Packaging and private publish** - `npm run package` produces a zip; `main` is pushed to the private remote. The extension is not published to a browser store.
 
 | Workstream | Status | Observed exit condition |
 | --- | --- | --- |
 | Planning and contracts | Complete | Plan, safety, architecture, ADRs, and `CONTRACTS.md` written. |
 | Repository bootstrap | Complete | Local `main` branch, ignore rules, and private remote in place. |
-| Core engine | Complete | Frozen API implemented; 107 Vitest tests cover exact replay, determinism, pins, toggles, Unicode, and solver feasibility. |
-| Content script and safety | Complete | 179 Vitest/jsdom tests cover adapters, capture/preflight, guards, abort codes, scheduler, HUD, and cleanup. |
-| Side panel UI | Complete | All required controls and test ids present; plan preview, timeline, and session flow exercised in Playwright E2E. |
-| Background and infrastructure | Complete | 22 Vitest tests cover supervisor behavior; manifest, build, verify, and package scripts run successfully. |
-| E2E verification | Complete for fixture scope | 14 Playwright tests load `dist/` in Chromium and exercise exact typing (clean, mistakes/rewinds, existing content at a mid-field caret), textarea newlines, contenteditable, HUD pause/resume, HUD Stop, focus-change and tab-switch aborts, live speed trim, capture rejections in phase `error` with clean re-arm, and smoke checks. |
+| Core engine | Complete | Frozen API (engine 1.1.0) implemented; 109 Vitest tests cover exact replay, determinism, pins, toggles, Unicode, solver feasibility, fast targets to 2,000 WPM, and presets. |
+| Content script and safety | Complete | 180 Vitest/jsdom tests cover adapters, capture/preflight, guards, abort codes, scheduler, pause/Continue including countdown pause, HUD, and cleanup. |
+| Side panel UI | Complete | All required controls and test ids present; dark slate/teal panel, slow-to-fast presets with log speed slider, plan card, timeline, sticky dock, and session flow exercised in Playwright E2E plus 4 status/progress unit tests. |
+| Background and infrastructure | Complete | 23 Vitest tests cover supervisor behavior and session-tab-first command routing; manifest, build, verify, and package scripts run successfully. |
+| E2E verification | Complete for fixture scope | 17 Playwright tests load `dist/` in Chromium and exercise exact typing (clean, mistakes/rewinds, existing content at a mid-field caret, Warp 1,000 WPM, 2,000 WPM ceiling), textarea newlines, contenteditable, HUD pause/Continue, side-panel Pause/Continue, countdown pause/Continue, HUD Stop, focus-change and tab-switch aborts, live speed trim, capture rejections in phase `error` with clean re-arm, and smoke checks. |
 | Packaging and publish | Complete (private repo) | `release/typegait-0.1.0.zip` produced from `dist/`; changes pushed to the private remote. No store release. |
 
 ## 9. Acceptance criteria
 
-These criteria were checked during the 2026-12-24 local verification run; see [DEVLOG.md](DEVLOG.md) for observed results and scope.
+These criteria were checked during the 2026-12-24 local verification runs; see [DEVLOG.md](DEVLOG.md) for observed results and scope.
 
 **Engine**
 
@@ -220,6 +223,7 @@ These criteria were checked during the 2026-12-24 local verification run; see [D
 - No backspace crosses a line break, tab, or non-ASCII boundary; backspaces appear only inside safe ASCII runs.
 - Toggling events changes enabled counts and ops for those events without changing which mistakes/rewinds are selected or renaming unrelated pause ids; disabled events emit no ops.
 - WPM and duration modes hit targets when feasible, report `feasible = false` with the closest plan and reason/range when not, and always expose `feasibleMinMs`/`feasibleMaxMs`.
+- Target WPM validates 10–2,000; minute-scale plans at 350, 1,000, and 2,000 WPM are feasible; `turbo` is 350 WPM and `warp` is 1,000 WPM; `DEFAULT_TIMING` still equals `average`.
 - Pinned delays survive solving and retiming exactly and are excluded from the solve.
 - Stats formulas match the contract; mistake/rewind counts include enabled events only.
 
@@ -227,9 +231,9 @@ These criteria were checked during the 2026-12-24 local verification run; see [D
 
 - Every timing control is editable, including speed/duration modes, countdown, rates, pause scale, advanced ranges, seed, and live speed trim.
 - Required `data-testid` attributes from `CONTRACTS.md` are present.
-- Text and timing errors appear in `error-banner`; preview shows plan summary, warnings, feasible range, events, and pauses.
+- Text and timing errors appear in `error-banner`; the plan card shows ETA, active WPM, mistakes/rewinds, character/word/step counts, warnings, and feasibility.
 - Live speed trim is accepted while countdown, active, or paused and sends `TG_SET_SPEED`.
-- `TG_STATE` and `TG_EXTERNAL_ABORT` update the status and clear or mark the session as aborted.
+- Pause/Continue is consistent across the panel dock, HUD, and shortcut: paused controls read **Continue**; Pause works during countdown (before lock) and active typing, freezing the remaining countdown or wait, and Continue resumes it; `TG_STATE` and `TG_EXTERNAL_ABORT` update the status and mark terminal sessions.
 - No pasted text is written to storage, logs, or network.
 
 **Content script and safety**
@@ -239,7 +243,7 @@ These criteria were checked during the 2026-12-24 local verification run; see [D
 - Countdown, then capture of `document.activeElement`; eligible supported, editable, visible, non-password `input`, `textarea`, and plain inline single-line `contenteditable` targets with a verifiable collapsed caret are locked. Existing content is allowed and preserved around the locked caret. Password, non-editable, unsupported, non-collapsed-selection, rich/nested/multiline `contenteditable`, newline-incompatible, and `maxLength`-overflow targets are rejected in phase `error` with zero edits, using `unsupported-target`, `target-readonly`, or `selection-moved` as applicable.
 - Newlines are rejected before any edit on single-line inputs and `contenteditable`; `textarea` supports newlines.
 - Each kill switch (focus loss, selection/caret drift, target removal, hidden target, tab/window change, navigation, hidden page, unexpected or physical typing, verification mismatch, timeout) produces a hard runtime abort with the matching reason code and no further edits.
-- Pause/resume freezes and continues remaining delay. Live speed trim scales the un-elapsed remainder of the current unpinned wait and all later unpinned waits; pinned waits stay in real time.
+- Pause/Continue freezes and continues the remaining countdown (before lock) or remaining wait (over the locked field). Live speed trim scales the un-elapsed remainder of the current unpinned wait and all later unpinned waits; pinned waits stay in real time.
 - Completed sessions leave the typed segment equal to normalized input text at the locked caret and the whole field equal to its captured initial prefix + pasted text + captured suffix (an empty field equals the normalized input text exactly). Email inputs verify the whole value only.
 - After any abort or completion, listeners and HUD are cleaned up, the session cannot resume, and a new session requires a new `TG_ARM`.
 - `contenteditable` and framework-controlled fields that reject or alter edits end in `verification-failed` and never in silent corruption.
@@ -247,7 +251,7 @@ These criteria were checked during the 2026-12-24 local verification run; see [D
 **Background and extension shell**
 
 - Clicking the action opens the side panel.
-- Pause and abort commands route to the active tab; tab activation, tab removal, tab load, and window focus loss abort a registered session and broadcast `TG_EXTERNAL_ABORT`.
+- Pause/continue and abort commands route to the registered active-session tab first (falling back to the active tab); tab activation, tab removal, tab load, and window focus loss abort a registered session and broadcast `TG_EXTERNAL_ABORT`.
 - `chrome.storage.session` holds only `typegait.activeSession` with `{ tabId, windowId, sessionId }` while a session is registered.
 - Manifest requests only the planned permissions and host permissions; no network calls or remote code exist.
 
@@ -268,7 +272,7 @@ These are engineering targets, not production benchmarks. The core test suite in
 | Plan generation | 10,000 characters within 250 ms; 50,000 characters within 1.5 s | Desktop hardware; measured by core tests/benchmarks. |
 | Replay validation | 50,000-character plan validates within 150 ms | Validation should be linear in operation count. |
 | Per-operation overhead | Guard + edit + read-back within 2 ms typical for normal fields | At the 50,000-character limit, target under 10 ms per operation. |
-| Timer accuracy | Wake close to scheduled op time; no hard real-time guarantee | Browser timers may drift or be delayed under load. Human-scale delays are tens to hundreds of milliseconds, so tens of milliseconds of jitter are acceptable. |
+| Timer accuracy | Wake close to scheduled op time; no hard real-time guarantee | Browser timers may drift or be delayed under load. At human-scale speeds delays are tens to hundreds of milliseconds; at 1,000–2,000 WPM per-key delays reach the 1–6 ms floor, where timer jitter dominates pacing but exactness verification is unaffected. |
 | UI responsiveness | Controls acknowledge input within 100 ms for typical texts | Heavy work is deferred or debounced; no text persistence. |
 | Session cleanup | HUD, listeners, and session record released immediately on terminal phase | Measured by leak/listener tests. |
 | Package size | Small single zip; Preact only UI dependency; no source maps required at runtime | Exact size measured after implementation. |
@@ -277,11 +281,11 @@ These are engineering targets, not production benchmarks. The core test suite in
 
 Test layers implemented in the repository are listed below. Observed local results are recorded in [DEVLOG.md](DEVLOG.md); coverage limits are noted in [COMPATIBILITY.md](COMPATIBILITY.md).
 
-1. **Core unit and property tests (Vitest).** Normalization, stats, deterministic generation, seed variation, event toggling stability, pins, solver clamping and feasibility in both modes, exact replay, `validatePlan` rejection cases, grapheme handling (emoji, ZWJ, combining marks), and boundary inputs (empty text, whitespace-only, tabs, trailing newline, 50,000 chars). Implemented: 107 tests.
-2. **Adapter and controller tests (Vitest + jsdom, fake timers).** Eligibility matrix and capture/preflight `error` phase; append/backspace, caret handling, and whole-field expected-state (`prefix + typedSegment + suffix`) verification for input, textarea, and contenteditable; existing-content preservation; email value-only tracking, native-only edits, and structural insertion/deletion checks; aria-disabled, disabled, and read-only rejection; countdown and capture; every guard and abort reason code; pause/resume remaining delay; speed trim semantics; no auto-resume; cleanup; HUD test ids; newline and `maxLength` rejection. Implemented: 179 tests.
-3. **Side panel tests.** Exercised through the Playwright browser E2E flow (no standalone side-panel unit suite in v0.1): rendering and editing of timing controls, profile/mode switching, plan summary and feasibility display, timeline toggles/pins, error banner, transport controls, live speed trim, and status rendering.
-4. **Background tests.** Mocked `chrome` APIs for action click, command routing, session record lifecycle, tab activation/removal/update, window focus loss, `TG_EXTERNAL_ABORT` broadcast, and absence of network or content storage. Implemented: 22 tests.
-5. **End-to-end tests (Playwright).** Build `dist/`, launch Chromium with the unpacked extension, and drive a fixture page. Implemented: 14 tests covering the service worker and side panel smoke path; exact typing into a text input clean, with mistakes/rewinds enabled, and around existing content at a mid-field collapsed caret; multiline textarea; plain single-line contenteditable; HUD pause/resume; focus-change abort; HUD Stop abort; capture rejection in phase `error` with zero edits for a password field (followed by re-arm), unsupported input type, non-editable element, and a newline plan on a single-line input; live speed trim applied through the UI and reflected in the HUD with reset after completion; and a tab-switch abort through the background supervisor. Adapter-level checks for email, non-input existing content, `maxLength`, controlled-input behavior, and the remaining background supervisor cases (tab close, window blur, navigation, worker restart) are covered by jsdom/unit/mocked-background tests rather than browser E2E; those browser-level matrix rows remain future expansion or manual checks.
+1. **Core unit and property tests (Vitest).** Normalization, stats, deterministic generation, seed variation, event toggling stability, pins, solver clamping and feasibility in both modes, fast targets (350/1,000/2,000 WPM), profile presets, exact replay, `validatePlan` rejection cases, grapheme handling (emoji, ZWJ, combining marks), and boundary inputs (empty text, whitespace-only, tabs, trailing newline, 50,000 chars). Implemented: 109 tests.
+2. **Adapter and controller tests (Vitest + jsdom, fake timers).** Eligibility matrix and capture/preflight `error` phase; append/backspace, caret handling, and whole-field expected-state (`prefix + typedSegment + suffix`) verification for input, textarea, and contenteditable; existing-content preservation; email value-only tracking, native-only edits, and structural insertion/deletion checks; aria-disabled, disabled, and read-only rejection; countdown and capture; pause/Continue during countdown and active typing; every guard and abort reason code; speed trim semantics; no auto-resume; cleanup; HUD test ids and Continue labels; newline and `maxLength` rejection. Implemented: 180 tests.
+3. **Side panel tests.** 4 Vitest unit tests cover paused/Continue status copy and progress derivation. The UI flow is exercised through the Playwright browser E2E suite: rendering and editing timing controls, presets and speed range, plan summary and feasibility display, timeline toggles/pins, error banner, transport controls including Pause/Continue, live speed trim, and status rendering.
+4. **Background tests.** Mocked `chrome` APIs for action click, session-tab-first command routing with active-tab fallback, session record lifecycle, tab activation/removal/update, window focus loss, `TG_EXTERNAL_ABORT` broadcast, and absence of network or content storage. Implemented: 23 tests.
+5. **End-to-end tests (Playwright).** Build `dist/`, launch Chromium with the unpacked extension, and drive a fixture page. Implemented: 17 tests covering the service worker and side panel smoke path; exact typing into a text input clean, with mistakes/rewinds enabled, around existing content at a mid-field collapsed caret, at Warp 1,000 WPM, and at the 2,000 WPM ceiling; multiline textarea; plain single-line contenteditable; HUD pause/Continue; side-panel Pause/Continue while the panel tab is in the background; countdown pause and Continue before any lock; focus-change abort; HUD Stop abort; capture rejection in phase `error` with zero edits for a password field (followed by re-arm), unsupported input type, non-editable element, and a newline plan on a single-line input; live speed trim applied through the UI and reflected in the HUD with reset after completion; and a tab-switch abort through the background supervisor. Adapter-level checks for email, non-input existing content, `maxLength`, controlled-input behavior, and the remaining background supervisor cases (tab close, window blur, navigation, worker restart) are covered by jsdom/unit/mocked-background tests rather than browser E2E; those browser-level matrix rows remain future expansion or manual checks.
 6. **Manual hardening.** Try real pages where automation is permitted, verify password rejection, confirm browser chrome is out of scope, and record known site failures in [COMPATIBILITY.md](COMPATIBILITY.md).
 7. **Parity vectors (future-port groundwork).** Once the core stabilizes, generate deterministic test vectors: `{ text, timing, seed, disabledEventIds, pins }` mapped to expected ops, replay, stats, warnings, and error behavior, stamped with `ENGINE_VERSION` and `ALGORITHM_VERSION`. Any future Rust/WASM or native implementation must reproduce them exactly.
 
@@ -313,8 +317,6 @@ Test layers implemented in the repository are listed below. Observed local resul
 
 ## 14. Open contract follow-ups
 
-These remaining points are not fully frozen in [CONTRACTS.md](CONTRACTS.md) or `src/shared/messages.ts`. The contract now covers existing-content handling (`prefix + typedSegment + suffix`), email value-only tracking with caret sentinel `-1`, capture/preflight rejection ending in phase `error` with zero edits, speed trim on the un-elapsed remainder and later unpinned waits, and `TG_DISMISS_HUD` among side-panel sends. They do not block implementation, but the contract owner should confirm the remaining details and, where useful, fold them into `CONTRACTS.md`:
+The contract now covers existing-content handling (`prefix + typedSegment + suffix`), email value-only tracking with caret sentinel `-1`, capture/preflight rejection ending in phase `error` with zero edits, speed trim on the un-elapsed remainder and later unpinned waits, `TG_DISMISS_HUD` among side-panel sends, active session record encoding/restoration, countdown pause/Continue with `countdownRemainingMs`, and session-tab-first command routing. One detail remains descriptive rather than frozen:
 
-1. **Active session record encoding and restoration.** `CONTRACTS.md` states that active phases (`countdown`/`active`/`paused`) are registered by the background worker in `chrome.storage.session` under `SESSION_STORAGE_KEY` and cleared on terminal phases. The implementation detail not spelled out there is that the record is the JSON encoding of `{ tabId, windowId, sessionId }`, that `TG_STATE` is broadcast to the background worker as well as extension pages, that the worker restores the stored record after a worker restart, and that supervisor aborts and session tab removal also clear it.
-2. **Pause during countdown.** `CONTRACTS.md` specifies live speed trim during countdown/active/paused and pause/resume delay freezing, but does not state whether the countdown itself can be paused. The docs do not claim countdown pausing.
-3. **Reason strings versus reason codes.** `AbortMessage.reason` and `TG_EXTERNAL_ABORT.reason` are free-form strings. The background worker sends descriptive strings (for example `Active tab changed`, `Tab closed`, `Page navigated`, `Window lost focus`, `Emergency shortcut`), while `SessionState.reasonCode` is the typed `AbortReasonCode`. The content controller's `mapAbortMessage` currently maps an empty reason to `user` (or `external` when `external: true`); `user` to `user`; tab/window strings and patterns to `tab-or-window-changed`; navigation strings to `navigation`; hidden strings to `visibility-hidden`; `timeout` to `timeout`; and `Emergency shortcut`, `emergency`, `external`, or `external: true` to `external`, defaulting to `user`. This mapping is not frozen in `messages.ts` or `CONTRACTS.md`; the docs describe the current mapping.
+1. **Reason strings versus reason codes.** `AbortMessage.reason` and `TG_EXTERNAL_ABORT.reason` are free-form strings. The background worker sends descriptive strings (for example `Active tab changed`, `Tab closed`, `Page navigated`, `Window lost focus`, `Emergency shortcut`), while `SessionState.reasonCode` is the typed `AbortReasonCode`. The content controller's `mapAbortMessage` maps an empty reason to `user` (or `external` when `external: true`); `user` to `user`; tab/window strings and patterns to `tab-or-window-changed`; navigation strings to `navigation`; hidden strings to `visibility-hidden`; `timeout` to `timeout`; and `Emergency shortcut`, `emergency`, `external`, or `external: true` to `external`, defaulting to `user`. This mapping is not frozen in `messages.ts` or `CONTRACTS.md`; the docs describe the current mapping and tests cover it.

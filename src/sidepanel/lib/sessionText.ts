@@ -54,16 +54,31 @@ export function buildSessionStatus(input: StatusTextInput): string {
   if (phase === 'countdown') {
     const seconds = formatCountdown(countdownRemainingMs);
     const remainingMs = Number.isFinite(countdownRemainingMs) ? countdownRemainingMs : 0;
-    const lead = 'Click the target field on the page and keep it selected';
+    const lead = 'Click the target field on the page';
     return remainingMs > 50 ? `${lead} — typing starts in ${seconds}s.` : `${lead} — starting now.`;
   }
 
-  if (phase === 'active' || phase === 'paused') {
+  if (phase === 'paused') {
+    // A countdown paused before any target lock reports its frozen remainder.
+    if (state && typeof state.countdownRemainingMs === 'number' && Number.isFinite(state.countdownRemainingMs)) {
+      const remainingMs = state.countdownRemainingMs;
+      const seconds = formatCountdown(remainingMs);
+      return remainingMs > 50
+        ? `Paused before start — click Continue to resume the countdown (${seconds}s left).`
+        : 'Paused before start — click Continue to lock the field and start.';
+    }
     const total =
       state && state.planOpCount > 0 ? state.planOpCount : plan ? plan.stats.ops : 0;
     const current = state ? Math.max(0, Math.min(total, state.currentOpIndex)) : 0;
-    const fallback = phase === 'active' ? 'Typing into the locked field.' : 'Paused — the field stays locked.';
-    const base = stateMessage || fallback;
+    const base = stateMessage || 'Paused — click Continue to resume typing.';
+    return total > 0 ? `${base} · ${current}/${total} ops` : base;
+  }
+
+  if (phase === 'active') {
+    const total =
+      state && state.planOpCount > 0 ? state.planOpCount : plan ? plan.stats.ops : 0;
+    const current = state ? Math.max(0, Math.min(total, state.currentOpIndex)) : 0;
+    const base = stateMessage || 'Typing into the locked field.';
     return total > 0 ? `${base} · ${current}/${total} ops` : base;
   }
 
@@ -116,6 +131,6 @@ export function buildSessionStatus(input: StatusTextInput): string {
 
   // Idle
   return plan
-    ? 'Plan ready. Arm & Start, then keep your cursor in the target field.'
+    ? 'Plan ready. Click Start, then click the field on the page.'
     : 'Paste text above to preview a plan.';
 }

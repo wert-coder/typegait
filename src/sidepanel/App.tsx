@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { DEFAULT_TIMING, MAX_INPUT_CHARS, PROFILE_PRESETS, getTimingIssues } from '../core';
 import type { Plan, ProfileId, TimingConfig, TimingMode } from '../core/types';
 import { ErrorBanner } from './components/ErrorBanner';
-import { LogoMark } from './components/Icons';
+import { LockIcon, LogoMark } from './components/Icons';
 import { PlanCard } from './components/PlanCard';
 import { RhythmCard } from './components/RhythmCard';
 import { ScriptCard } from './components/ScriptCard';
@@ -314,22 +314,23 @@ export function App() {
 
   return (
     <form class="app" noValidate onSubmit={(event) => event.preventDefault()}>
-      <header class="masthead">
+      <header class="topbar">
         <div class="brand">
-          <LogoMark class="logo-mark" />
+          <LogoMark class="brand__mark" />
           <div class="brand__text">
             <h1 class="brand__name">Typegait</h1>
             <p class="brand__tagline">Human-paced typing, locked to one field</p>
           </div>
         </div>
         <span class="local-chip" title="Nothing leaves this browser">
-          local only
+          <LockIcon class="icon icon--xs" />
+          <span>Local only</span>
         </span>
       </header>
 
-      <ErrorBanner errors={errors} />
+      <main class="workspace">
+        <ErrorBanner errors={errors} />
 
-      <main class="sheet">
         <ScriptCard
           value={textInput}
           stats={liveStats}
@@ -341,16 +342,6 @@ export function App() {
           onClear={handleClearText}
           onSeedChange={handleSeedChange}
           onRerollSeed={handleRerollSeed}
-        />
-
-        <WarningList warnings={warnings} />
-
-        <PlanCard
-          plan={plan}
-          summary={planSummary}
-          empty={isEmpty}
-          blocked={planErrors.length > 0}
-          infeasible={infeasible}
         />
 
         <RhythmCard
@@ -365,6 +356,16 @@ export function App() {
           onResetTiming={handleResetTiming}
         />
 
+        <PlanCard
+          plan={plan}
+          summary={planSummary}
+          empty={isEmpty}
+          blocked={planErrors.length > 0}
+          infeasible={infeasible}
+        />
+
+        <WarningList warnings={warnings} />
+
         <TimelineCard
           plan={plan}
           disabledEventIds={disabledEventIds}
@@ -376,9 +377,8 @@ export function App() {
           onPinReset={handlePinReset}
         />
 
-        <p class="colophon">
-          Deterministic gait: the same script, timing and seed always produce the same plan. Nothing is stored
-          or uploaded.
+        <p class="footnote">
+          Same text, timing and seed always build the same plan. Nothing is stored or uploaded.
         </p>
       </main>
 

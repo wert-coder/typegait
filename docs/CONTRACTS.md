@@ -30,6 +30,8 @@ Engine rules:
 - `type.text` is one grapheme cluster. Safe edit zones are ASCII printable non-control
   characters; backspace only happens inside safe runs and never crosses a line break,
   tab, non-ASCII grapheme or a non-ASCII character.
+- `notice` pauses mark the start of a mistake correction or phrase rewind and sample
+  `detectionDelayMs` (times `pauseScale`).
 - Mistake and rewrite selection must be identical for the same text, timing rates and
   seed regardless of disabled events (event ids are stable).
 - Pauses inserted for structure use semantic anchors so unrelated toggles do not rename
@@ -56,7 +58,8 @@ Engine rules:
 - All controls editable; profile select + timing inputs + advanced timing ranges.
 - Live speed trim while countdown/active/paused.
 - Timeline: toggle events, pin/reset pause durations.
-- Sends `TG_ARM`, `TG_TOGGLE_PAUSE`, `TG_ABORT`, `TG_SET_SPEED`, `TG_PING`.
+- Sends `TG_ARM`, `TG_TOGGLE_PAUSE`, `TG_ABORT`, `TG_SET_SPEED`, `TG_PING`, and
+  `TG_DISMISS_HUD`.
 - Handles `TG_STATE` and `TG_EXTERNAL_ABORT`.
 
 Required `data-testid` attributes:
@@ -78,15 +81,29 @@ Required `data-testid` attributes:
   `data-testid="hud-status"`.
 - Countdown, then captures `document.activeElement` as the exact locked target.
 - Supported adapters: text-like `<input>` (text/search/email/url/tel), `<textarea>`,
-  and plain `contenteditable`. Password fields and non-editable targets are rejected.
+  and plain `contenteditable`. Password fields, non-editable targets, unsupported input
+  types, nested/rich/multiline contenteditable, and non-collapsed selections are
+  rejected. Existing plain text is allowed when the caret is collapsed: the plan is
+  inserted at the locked caret and the whole field is verified as initial prefix +
+  typed ops + initial suffix. For an empty field the final value equals the plan text.
+- Email inputs have no selection API in Chromium; they use value-only capture and
+  verification with native editing commands and caret sentinel `-1`.
 - Newlines are rejected on single-line inputs and on contenteditable in v1 (clear error
   before any edit). Textarea supports newlines.
-- Target loss, focus change, selection/caret drift, target DOM removal, visibility
-  hidden, navigation, unexpected trusted typing, or verification failure => hard abort.
-- Never auto-resume into a new target. No auto-retry after abort.
-- Pause/resume freezes/continues remaining delay; speed factor affects only future
-  unpinned ops. Pinned pauses are not scaled.
-- Sends `TG_STATE` updates (throttled progress, immediate on phase changes).
+- Capture/preflight rejection (invalid target, unsupported newline plan, maxLength,
+  non-collapsed selection) ends in phase `error` with zero edits and reasonCode
+  `unsupported-target`, `target-readonly`, or `selection-moved`. Runtime violations
+  after lock end in phase `aborted`.
+- Target loss, focus change, selection/caret drift, value drift, target DOM removal,
+  visibility hidden, navigation, unexpected trusted typing, or verification failure =>
+  hard abort. Never auto-resume into a new target. No auto-retry after abort.
+- Pause/resume freezes/continues the remaining delay. Speed factor (clamped 0.5–2.0)
+  rescales the un-elapsed remainder of the current unpinned wait and all future
+  unpinned ops; pinned waits stay in real time. Factor resets to 1 on each `TG_ARM`.
+- Sends `TG_STATE` updates (throttled progress, immediate on phase changes). Active
+  phases (`countdown`/`active`/`paused`) are registered by the background worker in
+  `chrome.storage.session` under `SESSION_STORAGE_KEY`; terminal phases clear the
+  matching session.
 
 ## Background service worker
 

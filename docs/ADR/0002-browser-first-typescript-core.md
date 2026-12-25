@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
+- **Version note:** Written for the initial v0.1.0 deliverable; the current extension release is v0.2.0 (engine 1.2.0). The browser-first decisions below remain in effect.
 - **Related:** [PLAN.md](../PLAN.md), [ARCHITECTURE.md](../ARCHITECTURE.md), [CONTRACTS.md](../CONTRACTS.md), [ADR-0001](0001-product-name-and-scope.md)
 
 ## Context
@@ -15,8 +16,8 @@ The deterministic planning engine, however, should not be coupled to browser qui
 
 ## Decision
 
-1. Build the **Chromium Manifest V3 extension first** as v0.1.0.
-2. Implement the v0.1 core as **pure deterministic TypeScript** in `src/core` with the frozen API in [CONTRACTS.md](../CONTRACTS.md). The core uses no `Date`, `Math.random`, timers, DOM, Chrome APIs, or network.
+1. Build the **Chromium Manifest V3 extension first** (initial release v0.1.0; current release v0.2.0).
+2. Implement the core as **pure deterministic TypeScript** in `src/core` with the frozen API in [CONTRACTS.md](../CONTRACTS.md). The core uses no `Date`, `Math.random`, timers, DOM, Chrome APIs, or network.
 3. Keep planning and execution separate:
    - the side panel generates a `Plan` through the core;
    - the content script executes and verifies the plan;
@@ -38,12 +39,12 @@ The deterministic planning engine, however, should not be coupled to browser qui
 
 - Fast path to a testable vertical slice in a single language and toolchain.
 - Deterministic planning is easy to prove with unit and property tests, including replay exactness and solver feasibility.
-- No native packaging, signing, or cross-platform installers are needed for v0.1.
+- No native packaging, signing, or cross-platform installers are needed for the browser extension.
 - The frozen core contract and version constants make later porting deliberate rather than accidental.
 
 ### Negative and accepted
 
-- Typegait v0.1 cannot type outside the browser (no native apps, no browser chrome).
+- Typegait cannot type outside the browser (no native apps, no browser chrome).
 - It inherits browser-extension constraints: MV3 service worker suspension, host-permission warnings, restricted pages, DOM timing jitter, and sites that reject programmatic edits.
 - The safety supervisor and DOM adapters are inherently browser-specific and will not transfer as-is to a native app.
 - A future Rust/WASM port cannot rely on "close enough" porting: it must produce identical plans for the parity vectors, or the porting work is incomplete.
@@ -51,7 +52,7 @@ The deterministic planning engine, however, should not be coupled to browser qui
 
 ## Alternatives considered
 
-- **Rust/WASM core now.** Rejected for v0.1. No Rust toolchain in the environment, added build complexity, and it would delay the browser slice without improving user-visible behavior.
+- **Rust/WASM core now.** Rejected for the initial browser release. No Rust toolchain in the environment, added build complexity, and it would delay the browser slice without improving user-visible behavior.
 - **Tauri native desktop app first.** Deferred. No toolchain available, slower iteration, and a much harder cross-application safety problem. Browser fields provide a concrete DOM target for exact-field locking.
 - **Node.js or Python backend for planning.** Rejected. Introduces network or local server dependence, conflicts with the local-only privacy model, and adds installation burden.
 - **Put planning inside the content script.** Rejected. Keeps the engine coupled to page context, complicates reuse and testing, and would recompute plans in a less trusted environment. The side panel plans; the content script executes.

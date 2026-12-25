@@ -65,7 +65,7 @@ export function buildSessionStatus(input: StatusTextInput): string {
       const seconds = formatCountdown(remainingMs);
       return remainingMs > 50
         ? `Paused before start — click Continue to resume the countdown (${seconds}s left).`
-        : 'Paused before start — click Continue to lock the field and start.';
+        : 'Paused before start — click Continue to resume.';
     }
     const total =
       state && state.planOpCount > 0 ? state.planOpCount : plan ? plan.stats.ops : 0;

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
+- **Version note:** Written for the initial browser release; the current extension release is v0.2.0. Decision 4 was amended on 2026-12-25 (explicit, never-automatic Continue after a resumable safety-guard abort; optional keyboard-lock mode).
 - **Related:** [SAFETY.md](../SAFETY.md), [PLAN.md](../PLAN.md), [COMPATIBILITY.md](../COMPATIBILITY.md), [CONTRACTS.md](../CONTRACTS.md)
 
 ## Context
@@ -21,7 +22,7 @@ Additional constraints:
 3. **Hard abort on any violation.** Focus loss, caret/selection drift, target removal or hidden state, tab or window change, navigation, hidden page, unexpected or physical typing, verification mismatch, timeout, and internal errors terminate the session immediately with a reason code from `src/shared/messages.ts`. Runtime aborts after lock end in phase `aborted`; capture or preflight rejection ends in phase `error` with zero edits.
 4. **No automation recovery.** Typegait never auto-resumes into a new field, never auto-retargets, and never auto-retries after an abort. Re-arming is an explicit user action. *(Amended 2026-12-25: a safety-guard abort after lock may retain a recovery snapshot and offer one explicit, never-automatic user **Continue**; it re-verifies the exact same locked field — connected, visible, editable, focused, expected value, expected caret/selection — before resuming remaining ops, and refuses safely with no edit on any mismatch. User Stop, external/supervisor aborts, navigation, hidden page, capture errors, and completion are never resumable. Optional keyboard-lock mode (default on) cancels stray trusted key presses inside the page during running phases without aborting, while keeping Stop/emergency shortcuts available; see [SAFETY.md](../SAFETY.md) and [CONTRACTS.md](../CONTRACTS.md).)*
 5. **Verify, never force.** Every edit is read back synchronously and compared to the expected whole-field state: `prefix + typedSegment + suffix` plus caret for normal inputs, textareas, and `contenteditable`; whole value only for email inputs. Typed ops insert at the locked caret and only edit that segment, never the existing prefix or suffix. A mismatch aborts with `verification-failed` or `selection-moved`; Typegait does not overwrite or patch around rejections.
-6. **Honest surface limits.** `contenteditable` is best-effort and single-line in v1. Iframes, shadow-root fields, closed shadow roots, canvas editors, browser chrome, and other apps are unsupported.
+6. **Honest surface limits.** `contenteditable` is best-effort and single-line in v0.2. Iframes, shadow-root fields, closed shadow roots, canvas editors, browser chrome, and other apps are unsupported.
 7. **Partial text may remain on abort.** Stop & Release and other aborts stop all work and release the lock, but do not roll back edits already applied.
 
 ## Consequences

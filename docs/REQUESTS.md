@@ -1,15 +1,12 @@
 # Typegait — Requested Changes & Progress
 
-This file is the persistent, tracked checklist of every requested change for the
-2026-12-25 revision. Status is updated step by step as work lands and is verified.
-Never include raw logs, local absolute paths, account names, or device data here.
+This file is the persistent, tracked checklist of every requested change. Entries are grouped by revision and updated step by step as work lands and is verified. Never include raw logs, local absolute paths, account names, or device data here.
 
-**Revision status: complete and locally verified (2026-12-25).** All requested
-changes in sections 1–7 are implemented, documented, and checked by the commands
-recorded under [Observed verification](#observed-verification). Nothing in this
-revision is committed to a browser store; the extension remains private and local.
+**Current status:** v0.2.0 version, release, README, and documentation polish (Revision 2) is complete and locally verified on 2026-12-25. Revision 1 (sections 1–7) is complete and verified as well. Both revisions ship together as the private, local-only v0.2.0 build; nothing is published to a browser store.
 
-## Requested changes
+## Revision 1 — Faster pacing, human jitter, keyboard lock, explicit Continue, and calm UI (2026-12-25)
+
+**Revision status: complete and locally verified (2026-12-25).** All requested changes in sections 1–7 were implemented, documented, and checked by the commands recorded under [Observed verification (Revision 1)](#observed-verification-revision-1). The version bump and release packaging for these changes landed in Revision 2 as v0.2.0.
 
 ### 1. Much faster typing mode
 - [x] Raise the validated WPM ceiling well above 2,000 WPM (10,000 WPM ceiling).
@@ -18,7 +15,7 @@ revision is committed to a browser store; the extension remains private and loca
 - [x] Update slider/input limits, preset ordering, docs, and tests.
   - `ENGINE_VERSION = ALGORITHM_VERSION = '1.2.0'`; `WPM_MIN = 10`, `WPM_MAX = 10_000`.
   - `lightspeed` preset (`Lightspeed`, 6,000 WPM, pause scale 0.25, rhythm variation 0.38) declared above `distracted`; profiles are listed slowest→fastest with `Lightspeed · 6,000 WPM` last before `Custom`.
-  - Active delay minimum 1 ms and backspace interval 2 ms keep minute-scale plans feasible; the solver water-fills active budgets so pinned delays and caps are exact.
+  - Active delay minimum 1 ms and backspace interval minimum 1 ms keep minute-scale plans feasible; the solver water-fills active budgets so pinned delays and caps are exact.
   - Playwright E2E verified exact completion at the Lightspeed preset (6,000 WPM) and a custom 10,000 WPM target; Warp 1,000 WPM and custom 2,000 WPM remain covered. Core tests cover 350/1,000/2,000/6,000/10,000 WPM feasibility and validation bounds.
 
 ### 2. Human-like random speed (not robotic)
@@ -74,10 +71,10 @@ revision is committed to a browser store; the extension remains private and loca
 - [x] Create and maintain this file at every step.
 - [x] Update README, docs/README, PLAN, ARCHITECTURE, CONTRACTS, SAFETY, COMPATIBILITY, DEVLOG, manifest/package metadata, and screenshots.
 - [x] Run typecheck, unit tests, build, Playwright E2E, packaging, and privacy/stale-doc scans; record observed results.
-  - `public/manifest.json` and `package.json` descriptions now say up to 10,000 WPM.
-  - `docs/media/` recaptured with the warm-neutral panel/HUD: `panel.png` (380×860 idle panel), `live-panel.png` (380×190 minimal paused live box), `paused-page.png` (720×520 paused HUD), `completed-page.png` (720×520 completed HUD). Removed obsolete `paused-panel.png`. All screenshots use a synthetic fixture page and invented sample text; reviewed for personal/device data.
+  - `public/manifest.json` and `package.json` descriptions updated for up to 10,000 WPM (further refined in Revision 2).
+  - `docs/media/` recaptured with the warm-neutral panel/HUD: `panel.png` (380×860 idle panel), `live-panel.png` (380×190 minimal paused live box), `paused-page.png` and `completed-page.png` (720×520 warm HUD). Removed obsolete `paused-panel.png`. All screenshots use a synthetic fixture page and invented sample text; reviewed for personal/device data. `panel.png` was recaptured again in Revision 2 after a lock-hint copy update.
 
-## Step-by-step progress log
+### Step-by-step progress log (Revision 1)
 
 - [x] **Step 1 — Created this persistent requests/progress file.** Tracked as the revision checklist and kept current with every later step.
 - [x] **Step 2 — Core engine: faster ceiling/preset, human jitter, variance-preserving solver.** `ENGINE_VERSION`/`ALGORITHM_VERSION` bumped to `1.2.0`; `WPM_MAX = 10_000`; `lightspeed` preset (6,000 WPM); log-normal jitter + hesitations in `sampling.ts`; water-filling `allocate()` solver in `solver.ts`; `lockKeyboard` config validation/cloning. Verified by `npm run typecheck` and core Vitest suites.
@@ -87,9 +84,9 @@ revision is committed to a browser store; the extension remains private and loca
 - [x] **Step 6 — Unit, jsdom, and Playwright coverage.** Added/updated tests across core, content, side panel, and E2E: `tests/content/controller.resume.test.ts`, `tests/sidepanel/{chrome,sessionGuard,timingDraft}.test.ts`, `tests/e2e/controls.spec.ts`; updated existing fixtures/helpers/tests. Latest full runs observed below.
 - [x] **Step 7 — Docs, screenshots, verification, packaging, and commit.** Updated metadata, all docs, and E2E coverage; recaptured sanitized screenshots; ran `npm run verify`, `npm run test:e2e`, `npm run package`; scanned staged tree for private/stale data; committed and pushed to the private remote. Observed results are recorded below and in `docs/DEVLOG.md`.
 
-## Observed verification
+### Observed verification (Revision 1)
 
-Last run on 2026-12-25 before final commit:
+Last run on 2026-12-25 before the Revision 1 commit, at extension version `0.1.0` (superseded for the current v0.2.0 package by [Observed verification (Revision 2)](#observed-verification-revision-2-v020)):
 
 - `npx tsc --noEmit` — exit 0.
 - `npm run verify` — exit 0: strict typecheck clean, **351 Vitest tests passed in 16 files**, build succeeded (`dist/background.js` 8.7 KB, `dist/content.js` 76.9 KB, `dist/sidepanel.js` 184.7 KB, `dist/sidepanel.css` 26.6 KB, `dist/manifest.json` 1.3 KB, icons, `dist/sidepanel.html`).
@@ -98,6 +95,62 @@ Last run on 2026-12-25 before final commit:
 - `npm run package` — exit 0: produced `release/typegait-0.1.0.zip` (69.2 KB, 11 files at archive root in the listing including the `icons/` directory entry, no source maps).
 - Privacy/stale-doc scans — run on the staged tree before commit (see `docs/DEVLOG.md` entry for the sanitized result); screenshots reviewed as synthetic fixture content only.
 
+## Revision 2 — v0.2.0 version, release, README, documentation, and public-facing polish (2026-12-25)
+
+**Revision status: complete and locally verified (2026-12-25).** All requested changes below were implemented, documented, and checked by the commands recorded under [Observed verification (Revision 2)](#observed-verification-revision-2-v020).
+
+### Requested changes (Revision 2)
+
+#### 1. Version and release update
+- [x] Bump the extension version from `0.1.0` to `0.2.0` in `package.json`, `package-lock.json` (top-level and `packages[""]`), and `public/manifest.json`; keep engine/algorithm `1.2.0` separate.
+- [x] Declare `engines.node >= 20` in `package.json` and refine the package/manifest descriptions around private, local-only typing into one locked field with human-like timing, pauses, and corrections up to 10,000 WPM.
+- [x] Rebuild and package `release/typegait-0.2.0.zip`; remove the stale `release/typegait-0.1.0.zip` local build artifact. `scripts/package.mjs` derives the archive name from the built manifest version automatically.
+
+#### 2. README rewrite and public-facing polish
+- [x] Lead with the value proposition, current v0.2.0 release status and zip name, a four-screenshot grid, what's new in v0.2.0, why Typegait, quick start, usage, field support, safety model, permissions, privacy, development commands, project layout, documentation links, limitations, and disclaimer.
+- [x] Fix the stale "Nothing auto-resumes." wording to "Nothing resumes automatically." and describe the narrow explicit **Continue** exception consistently throughout.
+- [x] Cross-check feature, count, command, permission, and support claims against code and observed verification; keep all screenshot alt text and doc links accurate.
+
+#### 3. Documentation sweep and consistency
+- [x] Update `docs/README.md`: index intro for v0.2.0, release section with version alignment and zip details, contributing notes, and media captions.
+- [x] Update `docs/PLAN.md`: version/status v0.2.0, 3.1/3.2 current-release scope wording, corrected "backspace interval minimum 2 ms" → 1 ms, keyboard-lock hint copy, manifest description, roadmap, packaging zip, and build/release acceptance criteria (version alignment, Node >=20).
+- [x] Update `docs/ARCHITECTURE.md`: v0.2.0 status, manifest version/description, storage wording, packaging/Node engines note, and observed verification/zip name.
+- [x] Update `docs/COMPATIBILITY.md`: v0.2.0 status, v0.2 status labels/wording, contenteditable v0.2 wording, zip name, and observed verification.
+- [x] Update `docs/CONTRACTS.md` and `docs/SAFETY.md`: v0.2 current-release wording, status, and zip/observed verification.
+- [x] Add dated version notes to ADR-0001 through ADR-0004 while preserving their decisions (ADR-0003 already carries its 2026-12-25 amendment); update historical v0.1/v1 wording in those ADRs where it described the current release.
+- [x] Add a DEVLOG intro note that entries are historical and add a 2026-12-25 entry for the v0.2.0 version/release/README/docs refresh.
+- [x] Keep `docs/REQUESTS.md` current with both revisions, step logs, and observed verification.
+
+#### 4. Copy polish kept in sync with docs
+- [x] Side panel lock hint: **Keys blocked while running · Alt+Shift+X stops** when enabled; **Typing after countdown stops the session** when disabled.
+- [x] HUD active lock detail: "Locked to this field. Keyboard input is blocked while running; Stop ends the session."
+- [x] Paused-before-start Continue copy simplified to "Paused before start — click Continue to resume." when no countdown time remains.
+- [x] Recaptured `docs/media/panel.png` (380×860) from the local fixture with synthetic text so the visible lock hint matches; reviewed for personal/device data.
+
+#### 5. Verification and release hygiene
+- [x] Run stale-doc, privacy, and link scans; `npm run verify`; `npm run test:e2e`; `npm run package`.
+- [x] Review the staged diff for identifiers/secrets; commit on `main` with neutral identity; push to the private remote; verify clean synced tree.
+
+### Step-by-step progress log (Revision 2)
+
+- [x] **Step 1 — Survey.** Read README, all docs/ADRs, metadata, scripts, tests, and screenshots; identified stale `0.1.0`/`v0.1`/`v1` current-behavior wording, the 2 ms backspace claim, old zip references, the README auto-resume line, and the visible lock-hint copy in `panel.png`.
+- [x] **Step 2 — Version bump.** Bumped `package.json`, `package-lock.json`, and `public/manifest.json` to `0.2.0`; added `engines.node >= 20`; refined package/manifest descriptions; confirmed engine/algorithm stay `1.2.0` and build/package scripts need no version edits. Verified packaging creates `release/typegait-0.2.0.zip` (69.2 KB) and removed the stale 0.1.0 zip from the local ignored `release/` directory.
+- [x] **Step 3 — README and docs index rewrite.** Rewrote `README.md` and `docs/README.md` for v0.2.0; fixed auto-resume wording; aligned features, usage, fields, safety, permissions, privacy, development, layout, docs, limitations, and disclaimer. Updated small UI/HUD/status copy and recaptured `docs/media/panel.png`.
+- [x] **Step 4 — Full documentation sweep.** Updated PLAN, ARCHITECTURE, COMPATIBILITY, CONTRACTS, SAFETY, ADR-0001–0004, and DEVLOG for version, zip, timing bounds, copy, and v0.2 current-release wording; kept historical entries clearly labeled.
+- [x] **Step 5 — Verification, packaging, scans.** Ran the final verify, Playwright, package, stale/privacy/link scans, and screenshot review; recorded observed results below.
+- [x] **Step 6 — Commit and push.** Staged only source/docs changes, reviewed the staged diff for identifiers, committed on `main` with the neutral repo identity, pushed, and confirmed a clean synced tree.
+
+### Observed verification (Revision 2, v0.2.0)
+
+Last run on 2026-12-25 before commit:
+
+- `npm run verify` — exit 0: strict typecheck clean, **351 Vitest tests passed in 16 files**, build succeeded (`dist/background.js` 8.7 KB, `dist/content.js` 76.9 KB, `dist/sidepanel.js` 184.7 KB, `dist/sidepanel.css` 26.6 KB, `dist/manifest.json` 1.3 KB, `dist/sidepanel.html`, icons; no source maps). Build `dist/manifest.json` reports version `0.2.0` and the updated description.
+- `npm run test:e2e` — exit 0: **23 Playwright tests passed** in Chromium against the built unpacked extension, across 5 spec files: `smoke.spec.ts` (1), `typing.spec.ts` (8), `capture-and-live.spec.ts` (6), `safety.spec.ts` (2), `controls.spec.ts` (6). Run time observed: **2.8 minutes** with one worker.
+- `npm run package` — exit 0: produced `release/typegait-0.2.0.zip` (70,870 B = **69.2 KB**, **11 archive entries** including the `icons/` directory entry; `sidepanel.js` 189,106 B, `content.js` 78,734 B, `background.js` 8,957 B, `sidepanel.css` 27,266 B, `manifest.json` 1,306 B, `sidepanel.html` 395 B, icons 374/624/705/1,393 B; no source maps). The stale `release/typegait-0.1.0.zip` was removed from the ignored local `release/` directory.
+- Documentation link scan — 13 markdown files (README, docs, ADRs), 136 relative links checked, 0 broken, all anchors resolved.
+- Stale-doc scan — current-state docs (README, docs/README, PLAN, ARCHITECTURE, CONTRACTS, SAFETY, COMPATIBILITY) contain no current-behavior `0.1.0`/`v0.1`/`v1` wording, no old `typegait-0.1.0.zip` reference, no old lock-hint copy, and no "backspace interval minimum 2 ms" claim. Remaining older-version mentions are dated historical entries in DEVLOG/REQUESTS, ADR version notes, and this revision\'s own change log.
+- Privacy scan — no project-authored local absolute paths, MAC addresses, private IPs, personal email addresses, tokens, or non-placeholder remote URLs in tracked text files. Matches are limited to documented manifest host-permission placeholders (`http://*/*`, `https://*/*`) and third-party npm registry URLs in `package-lock.json`. Screenshots use the synthetic fixture page and invented sample text; `docs/media/panel.png` was reviewed after recapture and the other three screenshots were confirmed unaffected by the copy changes.
+
 ## Design rules to keep in future revisions
 
 - Exact one-field lock is mandatory; never add an any-field/unsafe mode or auto-retry/auto-retarget. Explicit Continue after a guard abort is the only recovery path and must always re-verify the same locked field (connected, visible, editable, focused, exact expected value, expected caret) before resuming; never call it automatically. User Stop, external/supervisor aborts, capture errors, completion, navigation, and visibility aborts are not resumable.
@@ -105,5 +158,9 @@ Last run on 2026-12-25 before final commit:
 - Preserve per-keystroke jitter and relative variance at high speeds; do not regress to uniform scaling that flattens delays to the floor. Feasibility (`feasible`, `feasibleMinMs`, `feasibleMaxMs`, `infeasibleReason`) must stay accurate and visible before Start.
 - Keep all required `data-testid` contracts from `docs/CONTRACTS.md` reachable (even inside disclosures), the paused label **Continue** on panel/HUD, and `data-phase` on `status-pill`. Live phases collapse the panel to the dock only; terminal phases restore it.
 - Keyboard lock only cancels trusted physical keydowns in page capture listeners during running phases; keep extension command combos, modifier keys, HUD controls, and the lock-off abort-on-typing path working. Document that browser/OS shortcuts are outside page reach.
+- Keep the extension version (`0.2.0`) synchronized across `package.json`, `package-lock.json`, `public/manifest.json`, the release zip name, README, and docs when bumping the release. Never change `ENGINE_VERSION`/`ALGORITHM_VERSION` just to match the extension version unless the timing/algorithm contracts change.
+- Treat dated ADR, DEVLOG, and REQUESTS entries as historical records: add dated version notes or superseded-by notes rather than rewriting history, and keep current-state docs (README, docs/README, PLAN, ARCHITECTURE, CONTRACTS, SAFETY, COMPATIBILITY) free of stale version, zip, or timing-bound claims.
+- Keep README claims aligned with code and observed verification; phrase auto-resume guarantees as "Nothing resumes automatically" and state the narrow explicit Continue exception accurately.
+- Recapture any screenshot in `docs/media/` whose visible UI copy changes, and keep screenshots synthetic with no personal or device data.
 - Keep the product local-only: no network, remote code, storage of pasted text/page content, or committed personal/device data, local absolute paths, raw logs, or unsanitized screenshots.
-- Update this file, `docs/DEVLOG.md`, affected docs, tests, and the sanitized screenshots in the same change whenever behavior changes.
+- Update this file, `docs/DEVLOG.md`, affected docs, tests, and sanitized screenshots in the same change whenever behavior or the release changes.

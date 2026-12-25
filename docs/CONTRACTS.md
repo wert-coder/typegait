@@ -172,7 +172,7 @@ Required `data-testid` attributes (contract minimum; the implementation also exp
   empty field the final value equals the plan text.
 - Email inputs have no selection API in Chromium; they use value-only capture and
   verification with native editing commands and caret sentinel `-1`.
-- Newlines are rejected on single-line inputs and on contenteditable in v1 (clear error
+- Newlines are rejected on single-line inputs and on contenteditable in v0.2 (clear error
   before any edit). Textarea supports newlines.
 - Capture/preflight rejection (invalid target, hidden target, unsupported newline plan,
   maxLength, non-collapsed selection) ends in phase `error` with zero edits and reasonCode

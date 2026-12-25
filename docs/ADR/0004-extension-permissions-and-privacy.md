@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
+- **Version note:** Written for the initial browser release; the current extension release is v0.2.0. The permission and privacy decisions below remain in effect.
 - **Related:** [SAFETY.md](../SAFETY.md), [ARCHITECTURE.md](../ARCHITECTURE.md), [PLAN.md](../PLAN.md), [ADR-0003](0003-exact-field-lock-safety-default.md)
 
 ## Context
@@ -96,4 +97,4 @@ Host permissions cost a broader install warning and closer store review. That co
 - **Declarative `content_scripts` on all `http`/`https` pages.** Rejected. It injects code into every page view even when the user never uses Typegait, increasing attack surface and violating the on-demand design.
 - **`<all_urls>` host permission.** Rejected. It includes schemes Typegait does not support; `http` and `https` are sufficient.
 - **`tabs` permission.** Rejected as unnecessary for ids and lifecycle events and broader than needed.
-- **Optional host permissions.** Deferred. It would add a per-origin consent flow and complicate the arm/inject path; can be revisited after v0.1.
+- **Optional host permissions.** Deferred. It would add a per-origin consent flow and complicate the arm/inject path; can be revisited after v0.2.

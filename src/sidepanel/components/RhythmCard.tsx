@@ -130,8 +130,8 @@ export function RhythmCard({
   }
   const durationError = fieldErrors.targetDuration;
   const lockedHint = draft.lockKeyboard
-    ? 'Keys ignored while starting or typing · Alt+Shift+X stops'
-    : 'Any key press stops the session';
+    ? 'Keys blocked while running · Alt+Shift+X stops'
+    : 'Typing after countdown stops the session';
 
   return (
     <section class="panel pace-panel" aria-labelledby="pace-heading">

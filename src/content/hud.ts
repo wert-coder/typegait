@@ -171,7 +171,7 @@ export function hudDetailText(view: HudView): string {
       return 'Click the field you want to type into.';
     case 'active':
       return view.keyboardLocked
-        ? 'Locked to this field. Keyboard input is blocked while typing; Stop ends the session.'
+        ? 'Locked to this field. Keyboard input is blocked while running; Stop ends the session.'
         : 'Locked to this field. Any key press, focus change, or caret move stops the session.';
     case 'paused':
       return view.targetLabel

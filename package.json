@@ -1,9 +1,12 @@
 {
   "name": "typegait",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Typegait — human-paced typing extension for Chromium, locked to one field, up to 10,000 WPM.",
+  "description": "Typegait — private, local-only typing into one locked field with human-like timing, pauses, and corrections, up to 10,000 WPM.",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",

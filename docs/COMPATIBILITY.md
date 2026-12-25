@@ -1,20 +1,20 @@
 # Typegait Compatibility Matrix
 
 **Status date:** 2026-12-25
-**Implementation status:** v0.1.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md) and [REQUESTS.md](REQUESTS.md). The Playwright Chromium run on 2026-12-25 against the built unpacked extension covers the fixture paths marked Verified below, including Warp (1,000 WPM), custom 2,000 WPM, Lightspeed preset (6,000 WPM), and 10,000 WPM ceiling exact completion, keyboard lock on/off, explicit Continue success and safe refusals after a guard abort, live-session minimal panel mode, side-panel and HUD Pause/Continue, and countdown pause/Continue before any field is locked; other rows reflect implemented behavior checked by unit, jsdom, or mocked-background tests, or remain manual checks. Compatibility on arbitrary real sites remains best-effort and is not exhaustively verified.
+**Implementation status:** v0.2.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md) and [REQUESTS.md](REQUESTS.md). The Playwright Chromium run on 2026-12-25 against the built unpacked extension covers the fixture paths marked Verified below, including Warp (1,000 WPM), custom 2,000 WPM, Lightspeed preset (6,000 WPM), and 10,000 WPM ceiling exact completion, keyboard lock on/off, explicit Continue success and safe refusals after a guard abort, live-session minimal panel mode, side-panel and HUD Pause/Continue, and countdown pause/Continue before any field is locked; other rows reflect implemented behavior checked by unit, jsdom, or mocked-background tests, or remain manual checks. Compatibility on arbitrary real sites remains best-effort and is not exhaustively verified.
 
 ## Status definitions
 
 | Status | Meaning |
 | --- | --- |
-| **Target** | Primary v0.1 support scope. Exact verification applies; see "Verification status" for which paths were exercised in browser E2E versus unit/jsdom tests. |
-| **Planned** | Designed for a later version or not supported in v0.1. |
+| **Target** | Primary v0.2 support scope. Exact verification applies; see "Verification status" for which paths were exercised in browser E2E versus unit/jsdom tests. |
+| **Planned** | Designed for a later version or not supported in v0.2. |
 | **Best-effort** | Eligible when the page exposes a plain supported adapter target and does not interfere with edits. Strict verification still applies; any mismatch aborts with `verification-failed`. No retries or framework-specific overrides. |
 | **Unsupported** | Rejected at capture, blocked by the browser, or outside the extension's reach. No edits are attempted. |
 
 ## Fields and editors
 
-| Target | Status (v0.1) | Behavior | Verification approach |
+| Target | Status (v0.2) | Behavior | Verification approach |
 | --- | --- | --- | --- |
 | `<input type="text">` | Target | Primary adapter. Selected at capture when focused, editable, visible, supported, and holding a collapsed caret; existing content is allowed and preserved. Typing inserts at the locked caret. | Native `value`, `selectionStart`, `selectionEnd` read back after every edit and compared to the expected whole field (`prefix + typed segment + suffix`) and caret. |
 | `<input type="search">` | Target | Same adapter as text. | Same as text input. |
@@ -22,9 +22,9 @@
 | `<input type="url">` | Target | Same adapter as text. | Same as text input. |
 | `<input type="tel">` | Target | Same adapter as text. Site-side phone formatting is best-effort only and usually causes an abort. | Same as text input. |
 | `<textarea>` | Target | Supports newlines (LF after normalization of CR/CRLF). Existing content is allowed and preserved; typing inserts at the locked collapsed caret. | Native `value` and selection offsets read back after every edit and compared to the expected whole field (`prefix + typed segment + suffix`) and caret. |
-| Plain `contenteditable` | Best-effort | Plain inline editing-host root with single-line text and a verifiable collapsed caret in v1; existing plain text is allowed and preserved. Any newline in the plan, rich/block markup, nested editable regions, or multiline content is rejected before the first edit. | Plain text content, DOM selection, and structural plainness checked after every edit; whole expected field (`prefix + typed segment + suffix`) and caret compared; mismatch aborts. |
+| Plain `contenteditable` | Best-effort | Plain inline editing-host root with single-line text and a verifiable collapsed caret in v0.2; existing plain text is allowed and preserved. Any newline in the plan, rich/block markup, nested editable regions, or multiline content is rejected before the first edit. | Plain text content, DOM selection, and structural plainness checked after every edit; whole expected field (`prefix + typed segment + suffix`) and caret compared; mismatch aborts. |
 | React / Vue and other controlled inputs or textareas | Best-effort | Adapter dispatches input events so framework state can observe edits. If the framework reverts, reformats, or defers the edit, the session aborts; nothing is forced or retried. Existing content is preserved. | Same native `value` and selection reads as the underlying element; full expected-string equality. |
-| Framework editors backed by `contenteditable` | Best-effort | Only if the contenteditable host is plain inline, single-line, and has a verifiable collapsed caret. Multiline rich editors effectively fall outside v1. | Plain text content and DOM selection checks; abort on markup or caret mismatch. |
+| Framework editors backed by `contenteditable` | Best-effort | Only if the contenteditable host is plain inline, single-line, and has a verifiable collapsed caret. Multiline rich editors effectively fall outside v0.2. | Plain text content and DOM selection checks; abort on markup or caret mismatch. |
 | Text fields with `maxlength` shorter than the resulting text | Unsupported | Rejected before any edit during adapter preflight (`unsupported-target`, phase `error`) when the existing value length plus the net characters added by the plan exceeds `maxLength`. | Preflight length check; existing content counts toward the limit. |
 | `pattern`, masks, or auto-formatting page scripts | Best-effort | Constraints and scripts are never bypassed. Reformatting, rejection, or caret shifts trigger an abort. | Full read-back mismatch produces `verification-failed` or `selection-moved`. |
 | `<input type="password">` and secure credential fields | Unsupported | Always rejected at capture with `unsupported-target` and phase `error` (zero edits). Never adapted, even if focused during countdown. | Eligibility check rejects before any edit. |
@@ -36,19 +36,19 @@
 
 ## Frames, shadow DOM, and custom editors
 
-| Target | Status (v0.1) | Behavior | Notes |
+| Target | Status (v0.2) | Behavior | Notes |
 | --- | --- | --- | --- |
 | Top-level document fields | Target | The content script is injected into the top frame of the target tab. | Normal path. |
-| Fields inside iframes (same-origin or cross-origin) | Unsupported in v0.1; planned future for same-origin | Not injected into frames in v0.1. `document.activeElement` in the top document would be the iframe element, which is not an editable adapter target. | Would require frame-targeted injection and capture logic. Cross-origin frames remain out of scope. |
-| Fields inside open shadow roots | Unsupported in v0.1; planned future | `document.activeElement` resolves to the shadow host, not the inner input, so the target is rejected. Typegait's own HUD uses an open shadow root and does not use this path. | `composedPath`/shadow-root adapter work is future. |
+| Fields inside iframes (same-origin or cross-origin) | Unsupported in v0.2; planned future for same-origin | Not injected into frames in v0.2. `document.activeElement` in the top document would be the iframe element, which is not an editable adapter target. | Would require frame-targeted injection and capture logic. Cross-origin frames remain out of scope. |
+| Fields inside open shadow roots | Unsupported in v0.2; planned future | `document.activeElement` resolves to the shadow host, not the inner input, so the target is rejected. Typegait's own HUD uses an open shadow root and does not use this path. | `composedPath`/shadow-root adapter work is future. |
 | Fields inside closed shadow roots | Unsupported | Not accessible to content scripts. | No planned support. |
 | Canvas-based editors and custom-rendered editors (for example canvas text areas, web-based design or code canvases) | Unsupported | No DOM field value or selection exists to verify. | Out of scope for the browser extension. |
-| Complex rich-text editors (docs-style or structured editors) | Unsupported in v0.1 | Multiline, markup-driven, or custom selection models do not meet v1 plain single-line contenteditable rules. | Multiline contenteditable is deferred. |
+| Complex rich-text editors (docs-style or structured editors) | Unsupported in v0.2 | Multiline, markup-driven, or custom selection models do not meet the v0.2 plain single-line contenteditable rules. | Multiline contenteditable is deferred. |
 | Browser autofill or password managers writing into the field | Not controlled | Any non-Typegait mutation of the field during a session triggers `input-detected` or `verification-failed` and aborts. | Disable autofill intervention on test fields or expect an abort. |
 
 ## Browsers and environments
 
-| Environment | Status (v0.1) | Notes |
+| Environment | Status (v0.2) | Notes |
 | --- | --- | --- |
 | Google Chrome desktop | Target | Version 116 or newer (manifest `minimum_chrome_version` is `116`), Manifest V3, side panel API, `chrome.scripting`, `chrome.storage.session`, `chrome.commands`. Playwright Chromium E2E passed against unpacked `dist/`; branded Google Chrome was not separately run. |
 | Microsoft Edge desktop (Chromium) | Target | Version 116 or newer expected; same extension APIs. Not separately E2E verified. |
@@ -66,7 +66,7 @@
 
 ## Keyboard lock, guard-abort Continue, and live UI behavior
 
-| Behavior | Status (v0.1) | Behavior detail | Verification approach |
+| Behavior | Status (v0.2) | Behavior detail | Verification approach |
 | --- | --- | --- | --- |
 | Keyboard lock on (default, `lockKeyboard: true`) | Target | During `countdown`, `active`, and `paused`, trusted physical keydowns delivered to the page are cancelled in a window capture listener without aborting. Pure modifier keys, HUD-originated events, synthetic events, and the extension combos Alt+Shift+P / Alt+Shift+X pass through. | Playwright E2E sends stray keys during countdown, active typing, and pause and asserts unchanged partial text and phase; jsdom tests cover combo/modifier/HUD exemptions and capture-phase cancellation. |
 | Keyboard lock off (`lockKeyboard: false`) | Target | A trusted non-modifier typing key during a locked phase (`active`/`paused` after lock) aborts with `input-detected`, preserving the older behavior. | Playwright E2E verifies abort on a physical key with lock off; jsdom tests cover the path. |
@@ -103,7 +103,7 @@ These are safety aborts, not corruption. If the abort came from a safety guard a
 
 ## Verification status and observed coverage
 
-Local verification on 2026-12-25: `npm run verify` passed (strict typecheck, 351 Vitest tests in 16 files, build); `npm run test:e2e` passed 23 Playwright tests in 5 spec files in Chromium against the built unpacked extension; `npm run package` produced `release/typegait-0.1.0.zip` (69.2 KB). The browser E2E scope is the fixture page's text input (clean, with mistakes/rewinds, existing content at a mid-field caret, Warp 1,000 WPM, custom 2,000 WPM, Lightspeed preset 6,000 WPM, and custom 10,000 WPM ceiling), multiline textarea, plain contenteditable, HUD Pause/Continue and Stop, side-panel Pause/Continue while active (with the panel tab in the background), countdown Pause/Continue before lock, live speed trim, focus-change and tab-switch aborts, capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm, keyboard lock on (blocked physical keys during countdown/active/paused; HUD controls and extension controls still work; Stop not resumable) and off (typing aborts), Continue after a focus-change abort offering Continue in panel/HUD and finishing the exact text after restoration, Continue refusal when focus was not restored, Continue refusal when the locked value was modified, live minimal panel collapse/restore, and smoke checks. The table below separates those observed browser results from unit/jsdom/mocked-background coverage and remaining manual checks.
+Local verification on 2026-12-25 for v0.2.0: `npm run verify` passed (strict typecheck, 351 Vitest tests in 16 files, build); `npm run test:e2e` passed 23 Playwright tests in 5 spec files in Chromium against the built unpacked extension; `npm run package` produced `release/typegait-0.2.0.zip` (69.2 KB). The browser E2E scope is the fixture page's text input (clean, with mistakes/rewinds, existing content at a mid-field caret, Warp 1,000 WPM, custom 2,000 WPM, Lightspeed preset 6,000 WPM, and custom 10,000 WPM ceiling), multiline textarea, plain contenteditable, HUD Pause/Continue and Stop, side-panel Pause/Continue while active (with the panel tab in the background), countdown Pause/Continue before lock, live speed trim, focus-change and tab-switch aborts, capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm, keyboard lock on (blocked physical keys during countdown/active/paused; HUD controls and extension controls still work; Stop not resumable) and off (typing aborts), Continue after a focus-change abort offering Continue in panel/HUD and finishing the exact text after restoration, Continue refusal when focus was not restored, Continue refusal when the locked value was modified, live minimal panel collapse/restore, and smoke checks. The table below separates those observed browser results from unit/jsdom/mocked-background coverage and remaining manual checks.
 
 | Fixture / check | Expected result | Status |
 | --- | --- | --- |

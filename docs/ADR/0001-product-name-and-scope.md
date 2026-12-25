@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
+- **Version note:** Written for the initial v0.1.0 deliverable; the current extension release is v0.2.0. The scope decisions below remain in effect.
 - **Related:** [PLAN.md](../PLAN.md), [ADR-0002](0002-browser-first-typescript-core.md), [CONTRACTS.md](../CONTRACTS.md)
 
 ## Context
@@ -15,7 +16,7 @@ At the same time, the first deliverable was narrowed. The earlier draft plan cen
 ## Decision
 
 1. The product is named **Typegait** everywhere: repository, npm package, extension name, documentation, message prefix (`TG_`), storage key (`typegait.activeSession`), and HUD host id (`#typegait-hud-host`).
-2. The v0.1.0 deliverable is a **Chromium Manifest V3 extension** for Chrome and Chromium-based Edge.
+2. The deliverable is a **Chromium Manifest V3 extension** for Chrome and Chromium-based Edge (first released as v0.1.0; current release v0.2.0).
 3. Native desktop (Tauri/Rust), Firefox, canvas editors, multi-field allowlists, and a Rust/WASM core are deferred. None of them are claimed as implemented.
 4. Documentation and code use neutral project identifiers only. The repository uses a neutral repo-local author and no personal or device-identifying information.
 

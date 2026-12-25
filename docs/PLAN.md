@@ -1,8 +1,8 @@
 # Typegait Product and Build Plan
 
-**Version:** v0.1.0 (implemented and locally verified; includes fast pacing up to 10,000 WPM, human-jitter timing, keyboard-lock mode, explicit Continue after safety-guard aborts, the compact warm-neutral side panel, and live-session minimal mode)
+**Version:** v0.2.0 (implemented and locally verified; includes fast pacing up to 10,000 WPM, human-jitter timing, keyboard-lock mode, explicit Continue after safety-guard aborts, the compact warm-neutral side panel, live-session minimal mode, and the v0.2.0 version/release/documentation refresh)
 **Status date:** 2026-12-25
-**Scope of this document:** revised product, engineering, and release plan for the first deliverable: a Chromium Manifest V3 extension. It reflects the decisions recorded in the ADRs and the frozen interfaces in [CONTRACTS.md](CONTRACTS.md). The tracked 2026-12-25 change list and step-by-step progress live in [REQUESTS.md](REQUESTS.md).
+**Scope of this document:** revised product, engineering, and release plan for the Chromium Manifest V3 extension. It reflects the decisions recorded in the ADRs and the frozen interfaces in [CONTRACTS.md](CONTRACTS.md). The tracked change requests and step-by-step progress for every revision live in [REQUESTS.md](REQUESTS.md).
 
 Verification results and their scope are recorded in [DEVLOG.md](DEVLOG.md) and [REQUESTS.md](REQUESTS.md). The extension has been verified locally; it has not been published to a browser store. See [Milestones and status](#8-milestones-and-status).
 
@@ -18,7 +18,7 @@ The product is built around seven invariants:
 4. **Determinism.** The same text, timing configuration, seed, event toggles, and pins produce the same plan. The core has no clock, randomness, DOM, or browser API dependencies.
 5. **Local and private by construction.** No network access, no text persistence, no page-content storage, no remote code, and no analytics.
 6. **Human-like pacing, not hard real time.** Per-keystroke delays are sampled with human-like random spread and occasional hesitations, even at high speeds. Timing is produced by a browser-timer scheduler plus synchronous per-edit checks. The target is plausible uneven human pacing with bounded overhead, not real-time scheduling guarantees.
-7. **Honest scope.** The Chromium extension is the only v0.1 deliverable. Native desktop and Firefox support are deferred, and no doc claims otherwise.
+7. **Honest scope.** The Chromium extension is the only current deliverable. Native desktop and Firefox support are deferred, and no doc claims otherwise.
 
 ## 2. Users and UX flow
 
@@ -37,7 +37,7 @@ The product is built around seven invariants:
 
 ## 3. Scope
 
-### 3.1 In scope for Chromium v0.1
+### 3.1 In scope for Chromium v0.2.0
 
 - Chromium Manifest V3 extension for Chrome and Chromium-based Edge.
 - Side panel UI built with Preact and TypeScript, bundled to `dist/sidepanel.js`.
@@ -57,14 +57,14 @@ The product is built around seven invariants:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Native desktop app (Tauri/Rust) | Deferred | Not part of v0.1. No native app exists. |
-| Rust/WASM core | Deferred | v0.1 core is pure TypeScript. Any future port must pass shared parity vectors. See [ADR-0002](ADR/0002-browser-first-typescript-core.md). |
+| Native desktop app (Tauri/Rust) | Deferred | Not part of v0.2.0. No native app exists. |
+| Rust/WASM core | Deferred | The v0.2.0 core is pure TypeScript. Any future port must pass shared parity vectors. See [ADR-0002](ADR/0002-browser-first-typescript-core.md). |
 | Firefox extension | Deferred | Not implemented or tested. A future port would need WebExtension API adjustments (for example `sidebarAction`). |
 | Canvas-based editors and custom-rendered editors | Out of scope | Not DOM-editable fields; unsupported. |
-| Iframe targets (same-origin or cross-origin) | Deferred | v0.1 injects into the top frame only. |
-| Target fields inside shadow roots | Deferred | Only Typegait's own HUD uses an open shadow root in v0.1. |
+| Iframe targets (same-origin or cross-origin) | Deferred | v0.2.0 injects into the top frame only. |
+| Target fields inside shadow roots | Deferred | Only Typegait's own HUD uses an open shadow root in v0.2.0. |
 | Multi-field allowlists or queued targets | Deferred | One session locks exactly one field. |
-| Rich multiline `contenteditable` | Deferred | v1 rejects newlines on `contenteditable`. |
+| Rich multiline `contenteditable` | Deferred | v0.2.0 rejects newlines on `contenteditable`. |
 | Any-field or unsafe mode | Rejected, not deferred | Contradicts the safety default. See [ADR-0003](ADR/0003-exact-field-lock-safety-default.md). |
 | Automatic resume, automatic retarget, automatic retry | Rejected | Resume is only an explicit **Continue** after a resumable safety-guard abort, re-verifying the same locked field; a new session always requires explicit re-arm. |
 | Accounts, sync, cloud planning, analytics | Out of scope | Product is fully local and offline. |
@@ -87,9 +87,9 @@ The product is built around seven invariants:
 ### 4.2 Timing Studio (side panel)
 
 - **Profiles (slowest to fastest in the UI):** `careful` (36 WPM), `distracted` (42), `casual` (48), `average` (62), `fast` (140), `turbo` (350), `warp` (1,000), `lightspeed` (6,000), plus `custom` (declared last). `DEFAULT_TIMING` equals `average`.
-- **Speed mode (`wpm`):** editable target WPM from 10 to 10,000 with a logarithmic slider and numeric field; active typing time is solved to hit it within bounds (active key-delay minimum 1 ms, backspace interval minimum 2 ms). Warp, Lightspeed, and 10,000 WPM targets are feasible for minute-scale text on typical inputs; the plan card reports the feasible range for the current text.
+- **Speed mode (`wpm`):** editable target WPM from 10 to 10,000 with a logarithmic slider and numeric field; active typing time is solved to hit it within bounds (active key-delay minimum 1 ms, backspace interval minimum 1 ms). Warp, Lightspeed, and 10,000 WPM targets are feasible for minute-scale text on typical inputs; the plan card reports the feasible range for the current text.
 - **Duration mode (`duration`):** editable total duration in `mm:ss`; unpinned operations are scaled by one common factor, and the feasible minimum/maximum range is shown.
-- **Keyboard lock toggle:** visible checkbox **Block keys while running** (`lock-keyboard-input`), bound to `timing.lockKeyboard`, default on for every preset and `DEFAULT_TIMING`; editing timing switches the preset to Custom. Hint copy explains keys are ignored while starting or typing and Alt+Shift+X stops (or that any key press stops the session when off).
+- **Keyboard lock toggle:** visible checkbox **Block keys while running** (`lock-keyboard-input`), bound to `timing.lockKeyboard`, default on for every preset and `DEFAULT_TIMING`; editing timing switches the preset to Custom. Hint copy explains keys are blocked while running and Alt+Shift+X stops (or that typing after countdown stops the session when off).
 - **Editable fundamentals (in `Randomness & pauses` disclosure):** countdown seconds (0–15), mistake rate per 100 input characters, rewind rate per 100 input words, pause scale (0.25–2).
 - **Advanced numeric fields and ranges (in `Advanced timing` disclosure):** active key-delay bounds, backspace interval, detection delay, comma/sentence/paragraph/distraction pauses, distraction rate, rhythm variation, punctuation slowdown, immediate-correction ratio.
 - **Seed (in `Seed` disclosure):** editable deterministic numeric seed with reroll.
@@ -119,7 +119,7 @@ The product is built around seven invariants:
 - Opens the side panel when the toolbar action is clicked.
 - Routes `toggle-pause` (Alt+Shift+P) and `abort-session` (Alt+Shift+X) commands to the registered active-session tab when one is registered, falling back to the active tab otherwise.
 - Watches tab activation, tab removal, tab load, and window focus loss while a session record exists in `chrome.storage.session`, aborting the locked tab and broadcasting `TG_EXTERNAL_ABORT` to extension pages.
-- Minimal permissions; no network; no page-content storage. Manifest description mentions up to 10,000 WPM. See [ADR-0004](ADR/0004-extension-permissions-and-privacy.md).
+- Minimal permissions; no network; no page-content storage. Manifest description presents private, local-only typing into one locked field with human-like timing, pauses, and corrections up to 10,000 WPM. See [ADR-0004](ADR/0004-extension-permissions-and-privacy.md).
 
 ## 5. Architecture
 
@@ -223,7 +223,7 @@ Status as of 2026-12-25 after local verification. `[x]` means implemented and ve
 | Side panel UI | Complete | All required controls and test ids present and reachable; warm-neutral compact panel, slow-to-fast presets with log speed slider, lock toggle, disclosures, plan card, timeline, live minimal mode, dock, and session flow exercised in Playwright E2E plus 19 side-panel unit tests. |
 | Background and infrastructure | Complete | 23 Vitest tests cover supervisor behavior and session-tab-first command routing; manifest, build, verify, and package scripts run successfully. |
 | E2E verification | Complete for fixture scope | 23 Playwright tests in 5 files load `dist/` in Chromium and exercise exact typing (clean, mistakes/rewinds, existing content at a mid-field caret, Warp 1,000 WPM, custom 2,000 WPM, Lightspeed 6,000 WPM, 10,000 WPM ceiling), textarea newlines, contenteditable, HUD pause/Continue, side-panel Pause/Continue, countdown pause/Continue, HUD Stop, focus-change and tab-switch aborts, live speed trim, capture rejections in phase `error` with clean re-arm, keyboard lock on/off, Continue success/refusals, minimal live UI collapse/restore, and smoke checks. |
-| Packaging and publish | Complete (private repo) | `release/typegait-0.1.0.zip` produced from `dist/`; changes pushed to the private remote. No store release. |
+| Packaging and publish | Complete (private repo) | `release/typegait-0.2.0.zip` produced from `dist/`; changes pushed to the private remote. No store release. |
 
 ## 9. Acceptance criteria
 
@@ -280,7 +280,8 @@ These criteria were checked during the 2026-12-25 local verification runs; see [
 - `npm run verify` (typecheck, unit tests, build) passes before a release candidate is declared.
 - `npm run build` produces a `dist/` directory that loads unpacked in Chromium with no manifest errors.
 - `npm run test:e2e` passes against the built extension.
-- `npm run package` produces a zip under `release/` from `dist/`.
+- `npm run package` produces a zip under `release/` from `dist/`, named for the manifest version (`release/typegait-0.2.0.zip` for this release).
+- Extension version `0.2.0` is synchronized across `package.json`, `package-lock.json`, `public/manifest.json`, the release zip, and the docs; engine/algorithm versions (`1.2.0`) remain separate. `package.json` declares Node.js `>=20`.
 
 ## 10. Performance targets
 
@@ -295,7 +296,7 @@ These are engineering targets, not production benchmarks. The core test suite in
 | Timer accuracy | Wake close to scheduled op time; no hard real-time guarantee | Browser timers may drift or be delayed under load. At human-scale speeds delays are tens to hundreds of milliseconds; at Warp/Lightspeed and 10,000 WPM per-key delays are around the 1 ms floor, where timer jitter dominates pacing but exactness verification is unaffected. |
 | UI responsiveness | Controls acknowledge input within 100 ms for typical texts | Heavy work is deferred or debounced; no text persistence. |
 | Session cleanup | HUD, listeners, and session record released immediately on terminal phase | Measured by leak/listener tests. |
-| Package size | Small single zip; Preact only UI dependency; no source maps required at runtime | Observed: about 69 KB zip. |
+| Package size | Small single zip; Preact only UI dependency; no source maps required at runtime | Observed: 69.2 KB zip. |
 
 ## 11. Testing strategy
 
@@ -315,14 +316,14 @@ Test layers implemented in the repository are listed below. Observed local resul
 | --- | --- | --- |
 | Page scripts reject, reformat, or asynchronously mutate programmatic edits | Wrong or partial field content | Strict synchronous read-back after every edit; abort with `verification-failed`; document best-effort adapters; never force edits or retry. |
 | Framework-controlled inputs (React/Vue) reject or ignore dispatched edits | Field text and framework state diverge | Dispatch realistic input events in the adapter; verify DOM after each edit; mark as best-effort; abort on divergence. |
-| `contenteditable` markup varies (`div`, `br`, inline elements, rich editors) | Text extraction and caret placement differ | v1 accepts plain single-line contenteditable only; rejects newlines up front; verifies text and selection; abort on mismatch. |
+| `contenteditable` markup varies (`div`, `br`, inline elements, rich editors) | Text extraction and caret placement differ | v0.2.0 accepts plain single-line contenteditable only; rejects newlines up front; verifies text and selection; abort on mismatch. |
 | Timer throttling or tab backgrounding | Paused or bursty typing, wrong timing | Abort when the page becomes hidden; background supervisor aborts on tab/window changes; no typing continues while hidden. |
 | Extreme-speed targets (Lightspeed 6,000, 10,000 WPM) collapse timing to the floor or become infeasible | Robotic pacing or unusable plan | Water-filling solver preserves sampled relative variance above lower bounds; feasibility range and reason are computed and shown before Start; E2E verifies exact completion at 6,000 and 10,000 WPM. |
 | Physical key presses during a run corrupt the field or abort accidentally | Partial/wrong text or interrupted session | Keyboard-lock mode cancels trusted page keydowns during running phases without aborting; explicit Stop/emergency shortcuts and HUD stay usable; lock-off restores abort-on-typing; browser/OS-level limits documented. |
 | Continue after a guard abort resumes against a changed field | Wrong caret/value or edits outside expected state | Recovery snapshot only for guard-originated aborts; explicit user action only; `guardLock()` re-verifies element identity, connectivity, visibility, editability, focus, expected value, and caret; any mismatch clears the snapshot and refuses with no edit; `stateSeq` blocks stale state resurrection. |
 | Browser/OS shortcuts or non-keyboard input bypass page keyboard lock | Unexpected input reaches page or shortcut fires | Keyboard lock is documented as page-level only; unexpected input, focus, visibility, and navigation guards still abort; emergency shortcut remains intentionally available. |
 | Countdown boundary ambiguity (focus changes near zero) | Typing into the wrong field | Capture happens once, at the countdown boundary, and validates eligibility before any edit; ambiguous or ineligible capture rejects with no edits. |
-| Same-origin or cross-origin iframes, shadow DOM fields | User expects them to work | Explicitly unsupported in v0.1; documented in compatibility matrix; rejected targets cause no edits. |
+| Same-origin or cross-origin iframes, shadow DOM fields | User expects them to work | Explicitly unsupported in v0.2.0; documented in compatibility matrix; rejected targets cause no edits. |
 | Very large inputs (up to 50,000 chars) slow planning or verification | UI stalls or per-op lag | Performance targets and benchmarks; full-string verification bounded by target per-op budget; debounce heavy preview; document practical limits. |
 | MV3 service worker suspension while idle | Missed supervisor events | Content script owns the active session and timers; supervisor listeners are registered at top level; session record lives in `chrome.storage.session` and is rehydrated. |
 | Broad `http`/`https` host permission concerns in review or user trust | Install friction or store review pushback | On-demand injection only via `scripting`, no network, no text persistence, minimal additional permissions, documented rationale in ADR-0004. |
@@ -333,9 +334,9 @@ Test layers implemented in the repository are listed below. Observed local resul
 
 ## 13. Future roadmap
 
-- **After v0.1 stabilization.** Expand browser E2E to the remaining compatibility fixtures, benchmark against performance targets, harden adapters on real pages, freeze parity vectors, and publish privately first.
+- **After v0.2.0 stabilization.** Expand browser E2E to the remaining compatibility fixtures, benchmark against performance targets, harden adapters on real pages, freeze parity vectors, and publish privately first.
 - **Later browser releases.** Richer `contenteditable` (including controlled newlines), open shadow-root and same-origin iframe targets, optional user-defined per-site adapter notes, and Firefox port using WebExtension APIs. Exact-field lock and hard-abort rules remain mandatory.
-- **Native desktop option.** Revisit a Tauri/Rust desktop app only if a concrete need appears for typing outside the browser. A native build would need its own safety model and permission story; it is not an extension of v0.1's guarantees.
+- **Native desktop option.** Revisit a Tauri/Rust desktop app only if a concrete need appears for typing outside the browser. A native build would need its own safety model and permission story; it is not an extension of the browser extension's guarantees.
 - **Rust/WASM core option.** Port the deterministic core behind the frozen API and validate against parity vectors before any switch. The TypeScript core remains the reference implementation until then.
 - **Multi-field allowlists.** Only consider explicit, pre-declared ordered field sequences with per-field eligibility checks and hard aborts. Never as an any-field fallback.
 

@@ -1,7 +1,7 @@
 # Typegait Architecture
 
 **Status date:** 2026-12-25
-**Implementation status:** v0.1.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md) and [REQUESTS.md](REQUESTS.md), including fast pacing (10–10,000 WPM), the Lightspeed (6,000 WPM) preset, human-like jitter with a variance-preserving solver, keyboard-lock mode, explicit Continue after safety-guard aborts, and the compact warm-neutral side panel with live-session minimal mode. This document describes the architecture as implemented (core modules, content adapters/scheduler/HUD/controller, side panel UI, background worker, manifest, build and package scripts) and checked against the code. Verification coverage is summarized in section 13 and scoped in [COMPATIBILITY.md](COMPATIBILITY.md).
+**Implementation status:** v0.2.0 (engine 1.2.0) is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md) and [REQUESTS.md](REQUESTS.md), including fast pacing (10–10,000 WPM), the Lightspeed (6,000 WPM) preset, human-like jitter with a variance-preserving solver, keyboard-lock mode, explicit Continue after safety-guard aborts, the compact warm-neutral side panel with live-session minimal mode, and the version/release/documentation refresh. This document describes the architecture as implemented (core modules, content adapters/scheduler/HUD/controller, side panel UI, background worker, manifest, build and package scripts) and checked against the code. Verification coverage is summarized in section 13 and scoped in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 Related documents: [CONTRACTS.md](CONTRACTS.md), [PLAN.md](PLAN.md), [SAFETY.md](SAFETY.md), [COMPATIBILITY.md](COMPATIBILITY.md), [REQUESTS.md](REQUESTS.md), ADRs under [ADR/](ADR/).
 
@@ -279,7 +279,7 @@ Adapters never overwrite a mismatch, never clear existing content, and make at m
 - `scripts/package.mjs` creates a zip under `release/` from `dist/` (`npm run package` runs build first).
 - `npm run verify` runs `typecheck`, unit tests, and `build`. `npm run test:e2e` runs `build` and then Playwright.
 
-Build tooling versions are declared in `package.json` (esbuild, TypeScript, Vitest, Playwright, jsdom, Preact).
+Build tooling versions are declared in `package.json` (esbuild, TypeScript, Vitest, Playwright, jsdom, Preact); `package.json` declares `engines.node >= 20` and version `0.2.0`. `scripts/package.mjs` names the archive from the built manifest version (`release/typegait-0.2.0.zip` for this release).
 
 ## 10. Extension permissions
 
@@ -288,8 +288,8 @@ Manifest V3 entries as declared in `public/manifest.json` (see [ADR-0004](ADR/00
 | Entry | Value / purpose |
 | --- | --- |
 | `manifest_version` | `3` |
-| `name` / `short_name` / `version` | `Typegait` / `Typegait` / `0.1.0` |
-| `description` | `Types text into one locked field with human-like timing, pauses and corrections — up to 10,000 WPM.` |
+| `name` / `short_name` / `version` | `Typegait` / `Typegait` / `0.2.0` |
+| `description` | `Private, local-only typing into one locked field with human-like timing, pauses, and corrections — up to 10,000 WPM.` |
 | `minimum_chrome_version` | `116` (Chromium side panel behavior used by the background worker) |
 | `permissions` | `sidePanel`, `storage`, `scripting` |
 | `host_permissions` | `http://*/*`, `https://*/*` - on-demand injection into normal web pages |
@@ -308,7 +308,7 @@ Not requested or declared: `tabs`, `activeTab`, `<all_urls>`, `webRequest`, `coo
 | --- | --- | --- | --- | --- |
 | `typegait.activeSession` (`SESSION_STORAGE_KEY`) | `chrome.storage.session` | JSON string encoding `ActiveSessionRecord`: `{ "tabId": number, "windowId": number, "sessionId": string }` | Written by the background worker when `TG_STATE` reports phase `countdown`, `active`, or `paused`; removed on terminal `TG_STATE` phases (`completed`, `aborted`, `error`), supervisor aborts, session tab removal, and browser restart; restored by the worker from storage after a worker restart. A resumable abort clears it; a successful Continue emits `active`, re-registering the record. | IDs only. No text, plan, URL, or page content. |
 
-The background worker keeps the parsed record in memory as the authoritative session registration, using storage for restoration across MV3 worker suspension. No other storage keys are defined in the frozen contracts. If UI preferences are persisted later, they must be documented here and must never contain pasted text or page data. As of v0.1 design, pasted text and plans live only in memory.
+The background worker keeps the parsed record in memory as the authoritative session registration, using storage for restoration across MV3 worker suspension. No other storage keys are defined in the frozen contracts. If UI preferences are persisted later, they must be documented here and must never contain pasted text or page data. As of v0.2.0, pasted text and plans live only in memory.
 
 ## 12. Browser APIs used
 
@@ -337,4 +337,4 @@ The background worker keeps the parsed record in memory as the authoritative ses
 | End-to-end | Playwright + built unpacked extension in Chromium (23 tests in 5 spec files) | Smoke path; exact typing into a text input clean, with mistakes/rewinds, around existing content at a mid-field caret, at Warp 1,000 WPM, custom 2,000 WPM, Lightspeed 6,000 WPM, and 10,000 WPM ceiling; multiline textarea; plain contenteditable; HUD pause/Continue and Stop; side-panel Pause/Continue active typing; countdown pause/Continue before lock; focus-change and tab-switch aborts; live speed trim via UI/HUD with reset; capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm; keyboard lock on/off; Continue after a focus-change abort completing exactly; Continue refusal when focus was not restored; Continue refusal after value tampering; live minimal panel collapse/restore. Adapter-level cases (email value-only, textarea/contenteditable existing content, `maxLength`, controlled-input behavior) and remaining background supervisor cases are covered by jsdom/unit/mocked-background suites; browser coverage of the remaining compatibility matrix is pending/manual. |
 | Parity vectors | Generated from core (future) | Deterministic input/request -> plan/replay/stats fixtures for any future Rust/WASM or native port. |
 
-Local verification on 2026-12-25: `npm run verify` passed (strict typecheck, 351 Vitest tests in 16 files, build); `npm run test:e2e` passed 23 Playwright tests in 5 spec files against the built unpacked extension in Chromium; `npm run package` produced `release/typegait-0.1.0.zip`. Real-site compatibility beyond the fixtures remains best-effort and subject to the manual checks in [COMPATIBILITY.md](COMPATIBILITY.md).
+Local verification on 2026-12-25 for v0.2.0: `npm run verify` passed (strict typecheck, 351 Vitest tests in 16 files, build); `npm run test:e2e` passed 23 Playwright tests in 5 spec files against the built unpacked extension in Chromium; `npm run package` produced `release/typegait-0.2.0.zip` (69.2 KB). Real-site compatibility beyond the fixtures remains best-effort and subject to the manual checks in [COMPATIBILITY.md](COMPATIBILITY.md).

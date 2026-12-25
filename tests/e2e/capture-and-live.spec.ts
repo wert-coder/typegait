@@ -22,7 +22,9 @@ const NEWLINE_TEXT = 'First line\nSecond line should be rejected.'; // 42 chars,
 const LIVE_SPEED_TEXT =
   'Live speed changes shorten the remaining typing time without dropping one letter.'; // 81 chars, 12 words
 const TAB_SWITCH_TEXT =
-  'Switching away from the locked field while typing must immediately stop the session and leave every other input completely untouched.'; // 133 chars, 20 words
+  'Switching away from the locked field while typing must keep going in the original tab and leave every other input completely untouched.'; // 142 chars, 21 words
+const INSTANT_TEXT =
+  'Instant mode should clear this whole passage in one burst, keeping every planned slip, backspace, correction and pause without waiting on a clock. It still guards the locked field; focus loss stops immediately, and explicit Continue picks up exactly where typing stopped. Switching tabs never interrupts the run.'; // 312 chars, 52 words
 
 const INITIAL_TARGET_VALUE = 'ab';
 const INITIAL_CARET_OFFSET = 1;
@@ -277,13 +279,14 @@ test.describe('capture guards and live session controls', () => {
     expect(reset.readout).toMatch(/1\.00/);
   });
 
-  test('switching to the side-panel tab while active aborts the session and freezes the locked field', async () => {
+  test('switching to the side-panel tab while active keeps typing to completion', async () => {
+    test.setTimeout(60_000);
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: TAB_SWITCH_TEXT,
       seed: 37,
       profile: 'average',
-      wpm: 55,
+      wpm: 180,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
@@ -295,38 +298,72 @@ test.describe('capture guards and live session controls', () => {
     });
     expect(partial.length).toBeGreaterThan(0);
 
-    // Background supervisor watches tab activation; making the side-panel tab
-    // active removes focus from the locked fixture tab mid-session.
+    // Bringing the side panel tab to the front must not abort or pause the
+    // session: typing persists in the original tab's locked field.
     await h.sidepanel.bringToFront();
+    await delay(250);
+    const snapshot = await readPhaseSnapshot(h.sidepanel);
+    expect(snapshot.phase).not.toBe('aborted');
+    expect(snapshot.phase).not.toBe('error');
+    expect(snapshot.errorText).toBe('');
+    await expect(hudControl(h.fixture, 'hud-status')).not.toContainText(/stopped/i);
 
-    const aborted = await waitForPhase(h.sidepanel, 'aborted', { timeoutMs: 8_000 });
-    expect(aborted.errorText).toBe('');
-    await expect(hudControl(h.fixture, 'hud-status')).toContainText(/stopped/i);
+    const grown = await pollUntil(
+      'typing to continue while the side-panel tab is frontmost',
+      () => readFieldValue(h.fixture, '#target-input'),
+      (value) => value === TAB_SWITCH_TEXT || (value.length > partial.length && TAB_SWITCH_TEXT.startsWith(value)),
+      { timeoutMs: 10_000, intervalMs: 50 },
+    );
+    expect(TAB_SWITCH_TEXT.startsWith(grown)).toBe(true);
+
+    const completed = await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 25_000 });
+    expect(completed.errorText).toBe('');
+    expect(await readFixtureFields(h.fixture)).toEqual({
+      ...UNTOUCHED_FIELDS,
+      target: TAB_SWITCH_TEXT,
+    });
     await expect(byTestId(h.sidepanel, 'start-button')).toBeEnabled();
     await expect(byTestId(h.sidepanel, 'stop-button')).toBeDisabled();
-
-    // Allow any edit already in flight at the boundary to land, then confirm
-    // the locked field freezes and no other field received anything.
-    await delay(200);
-    const settled = await readFieldValue(h.fixture, '#target-input');
-    expect(settled.length).toBeGreaterThan(0);
-    expect(settled.length).toBeLessThan(TAB_SWITCH_TEXT.length);
-    expect(TAB_SWITCH_TEXT.startsWith(settled)).toBe(true);
-    expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
-
-    await delay(800);
-    expect(await readFieldValue(h.fixture, '#target-input')).toBe(settled);
-    expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
-    expect(await readFixtureFields(h.fixture)).toEqual({
-      target: settled,
-      other: '',
-      textarea: '',
-      password: '',
-      number: '',
-      noneditable: NONEDITABLE_TEXT,
-    });
+    await expectNoErrorBanner(h.sidepanel);
+    await expect(hudControl(h.fixture, 'hud-status')).toContainText(/done/i);
 
     // Return the fixture tab to the foreground before teardown.
     await h.fixture.bringToFront();
+  });
+
+  test('Instant profile types the full plan at copy-paste speed with the panel showing instant state', async () => {
+    test.setTimeout(60_000);
+    const h = harness!;
+    await configurePanel(h.sidepanel, {
+      text: INSTANT_TEXT,
+      seed: 2,
+      profile: 'instant',
+    });
+    // No timing field was touched after choosing the preset, so Instant stays selected.
+    await expect(byTestId(h.sidepanel, 'profile-select')).toHaveValue('instant');
+    await expect(byTestId(h.sidepanel, 'plan-instant')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'plan-instant')).toContainText(/Instant/i);
+    await expect(byTestId(h.sidepanel, 'instant-hint')).toBeVisible();
+    const summary = (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' ');
+    expect(summary).toContain('Instant copy-paste');
+    expect(summary).not.toContain('WPM active');
+    // The deterministic seed includes slips, a rewind and pause steps even
+    // though every delay collapses to zero.
+    expect(summary).toMatch(/[1-9]\d* mistakes?/);
+    expect(summary).toMatch(/[1-9]\d* rewinds?/);
+
+    const startedAt = Date.now();
+    await startSession(h.sidepanel, h.fixture, '#target-input');
+    const completed = await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 15_000 });
+    expect(completed.errorText).toBe('');
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(await readFixtureFields(h.fixture)).toEqual({
+      ...UNTOUCHED_FIELDS,
+      target: INSTANT_TEXT,
+    });
+    await expectNoErrorBanner(h.sidepanel);
+    await expect(byTestId(h.sidepanel, 'start-button')).toBeEnabled();
+    await expect(byTestId(h.sidepanel, 'stop-button')).toBeDisabled();
+    await expect(hudControl(h.fixture, 'hud-status')).toContainText(/done/i);
   });
 });

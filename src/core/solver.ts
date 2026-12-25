@@ -341,6 +341,26 @@ export function solveTiming(
   pins: Readonly<Record<string, number>>,
   chars: number,
 ): SolveResult {
+  if (timing.instant === true) return solveInstant(rawOps);
   if (timing.mode === 'wpm') return solveWpm(rawOps, timing, pins, chars);
   return solveDuration(rawOps, timing, pins);
+}
+
+/**
+ * Instant mode: keep every emitted op (mistakes, rewinds, pauses, pinned
+ * pauses included) but collapse every delay to zero. The plan is always
+ * feasible and the runtime ignores waits entirely.
+ */
+function solveInstant(rawOps: readonly RawOp[]): SolveResult {
+  const ops = buildOps(rawOps, {}, () => 0);
+  const measured = measure(ops);
+  return {
+    ops,
+    feasible: true,
+    feasibleMinMs: 0,
+    feasibleMaxMs: 0,
+    totalDelayMs: measured.totalDelayMs,
+    activeDelayMs: measured.activeDelayMs,
+    pauseDelayMs: measured.pauseDelayMs,
+  };
 }

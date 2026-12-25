@@ -550,27 +550,27 @@ describe('unexpected trusted keyboard input', () => {
 /* Visibility and navigation                                                  */
 /* -------------------------------------------------------------------------- */
 
-describe('visibility and navigation aborts', () => {
-  it('aborts with visibility-hidden when the page becomes hidden during active', async () => {
+describe('page visibility (persistence) and navigation aborts', () => {
+  it('keeps typing while the page is hidden and completes normally', async () => {
     const input = focusedInput();
     await activate([typeOp('a', 200), typeOp('b', 200)], 'vis-active');
-    await vi.advanceTimersByTimeAsync(INITIAL_SETTLE_MS + 50);
+    await vi.advanceTimersByTimeAsync(INITIAL_SETTLE_MS + 210);
+    expect(input.value).toBe('a');
     setDocumentVisibility('hidden');
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(controller.getPhase()).toBe('aborted');
-    const state = lastState(mock)!;
-    expect(state.reasonCode).toBe('visibility-hidden');
-    expect(state.message).toBe('The page became hidden.');
-    expect(hudStatus()).toBe('Stopped: The page became hidden. · input[type=text]');
-    await expectQuiet(2000, countMessages());
-    expect(input.value).toBe('');
+    expect(controller.getPhase()).toBe('active');
+    expect(lastState(mock)!.phase).toBe('active');
 
-    // Becoming visible again never resumes the aborted session.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(controller.getPhase()).toBe('completed');
+    expect(input.value).toBe('ab');
+    const state = lastState(mock)!;
+    expect(state.phase).toBe('completed');
+    expect(state.reasonCode).toBeUndefined();
     setDocumentVisibility('visible');
     document.dispatchEvent(new Event('visibilitychange'));
-    await expectQuiet(2000, countMessages());
-    expect(controller.getPhase()).toBe('aborted');
-    expect(input.value).toBe('');
+    expect(controller.getPhase()).toBe('completed');
+    expect(input.value).toBe('ab');
   });
 
   it('ignores visibilitychange while the page stays visible', async () => {
@@ -588,38 +588,39 @@ describe('visibility and navigation aborts', () => {
     expect(lastState(mock)!.phase).toBe('completed');
   });
 
-  it('aborts with visibility-hidden during countdown and while paused', async () => {
+  it('keeps countdown and paused sessions alive while hidden', async () => {
     const input = addInput({ focus: true });
     arm([typeOp('a', 200)], { countdownMs: 1000, sessionId: 'vis-countdown' });
     setDocumentVisibility('hidden');
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(controller.getPhase()).toBe('aborted');
-    expect(lastState(mock)).toMatchObject({
-      sessionId: 'vis-countdown',
-      phase: 'aborted',
-      reasonCode: 'visibility-hidden',
-      message: 'The page became hidden.',
-      currentOpIndex: 0,
-    });
-    expect(lastState(mock)!.targetLabel).toBeUndefined();
-    await expectQuiet(2000, countMessages());
-    expect(input.value).toBe('');
+    expect(controller.getPhase()).toBe('countdown');
+    await vi.advanceTimersByTimeAsync(1000 + INITIAL_SETTLE_MS + 250);
+    expect(controller.getPhase()).toBe('completed');
+    expect(input.value).toBe('a');
 
-    // Paused phase.
+    // Paused phase survives hidden/visible transitions too.
     cleanupDom();
     setDocumentVisibility('visible');
     const input2 = focusedInput();
-    await activate([typeOp('a', 400)], 'vis-paused');
+    await activate([typeOp('a', 200), typeOp('b', 200)], 'vis-paused');
     await vi.advanceTimersByTimeAsync(INITIAL_SETTLE_MS + 20);
     send(controller, { type: 'TG_TOGGLE_PAUSE' });
     expect(controller.getPhase()).toBe('paused');
     setDocumentVisibility('hidden');
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(controller.getPhase()).toBe('aborted');
-    expect(lastState(mock)!.reasonCode).toBe('visibility-hidden');
+    expect(controller.getPhase()).toBe('paused');
     expect(lastState(mock)!.sessionId).toBe('vis-paused');
-    await expectQuiet(2000, countMessages());
+    expect(lastState(mock)!.phase).toBe('paused');
+    await vi.advanceTimersByTimeAsync(2000);
     expect(input2.value).toBe('');
+
+    setDocumentVisibility('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    send(controller, { type: 'TG_TOGGLE_PAUSE' });
+    expect(controller.getPhase()).toBe('active');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(controller.getPhase()).toBe('completed');
+    expect(input2.value).toBe('ab');
   });
 
   it('aborts with navigation on pagehide and beforeunload while running', async () => {

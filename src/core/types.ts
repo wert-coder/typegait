@@ -53,6 +53,13 @@ export interface TimingConfig {
    * usable. When false, physical typing aborts the session instead.
    */
   lockKeyboard: boolean;
+  /**
+   * Instant mode: run the full deterministic plan (including mistakes,
+   * backspaces, corrections, rewinds and pauses) as fast as the browser
+   * allows, with every op delay treated as zero. Omitted or false keeps
+   * normal WPM/duration pacing.
+   */
+  instant?: boolean;
 }
 
 export interface NormalizedInput {
@@ -182,6 +189,7 @@ export type ProfileId =
   | 'turbo'
   | 'warp'
   | 'lightspeed'
+  | 'instant'
   | 'careful'
   | 'distracted'
   | 'custom';

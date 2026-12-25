@@ -1,4 +1,11 @@
-import type { AbortReasonCode, SessionPhase, SessionState } from '../../shared/messages';
+import type {
+  AbortReasonCode,
+  ActiveSessionRecord,
+  BackgroundGetStateResponse,
+  GetStateMessage,
+  SessionPhase,
+  SessionState,
+} from '../../shared/messages';
 
 /** Thin, defensive wrappers around the Chrome APIs used by the side panel. */
 
@@ -50,6 +57,58 @@ export async function resolveTargetTab(): Promise<TargetTab | null> {
     // Fall through: no usable tab.
   }
   return null;
+}
+
+/**
+ * Tab id encoded in this panel document's URL (`sidepanel.html?tabId=12`).
+ * Returns null when absent/invalid (for example when E2E opens the panel
+ * directly or Chrome shows the global default panel).
+ */
+export function readPanelTabId(search?: string): number | null {
+  let query = search;
+  if (query === undefined) {
+    try {
+      query = typeof location !== 'undefined' ? location.search : '';
+    } catch {
+      query = '';
+    }
+  }
+  if (typeof query !== 'string' || query.length === 0) return null;
+  try {
+    const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
+    const raw = params.get('tabId');
+    if (raw === null || !/^\d+$/.test(raw)) return null;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Looks up one tab and returns it only when it is a usable http(s) page. */
+export async function getHttpTab(tabId: number): Promise<TargetTab | null> {
+  if (!hasChromeTabs() || typeof chrome.tabs.get !== 'function') return null;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab && typeof tab.id === 'number' && isHttpUrl(tab.url)) {
+      return { id: tab.id, url: tab.url, title: tab.title };
+    }
+  } catch {
+    // Tab closed or id is stale.
+  }
+  return null;
+}
+
+/**
+ * Resolves the tab a new session should target: the panel's own tab when the
+ * URL carries a valid http(s) tabId, otherwise the active http(s) tab.
+ */
+export async function resolveStartTab(panelTabId: number | null): Promise<TargetTab | null> {
+  if (panelTabId !== null) {
+    const ownTab = await getHttpTab(panelTabId);
+    if (ownTab) return ownTab;
+  }
+  return resolveTargetTab();
 }
 
 /** Sends one message to a tab; resolves with the raw response or throws. */
@@ -158,11 +217,9 @@ function finiteOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-/** Validates an incoming TG_STATE payload into a clean SessionState. */
-export function readStateMessage(message: unknown): SessionState | null {
-  const record = asRecord(message);
-  if (!record || record.type !== 'TG_STATE') return null;
-  const raw = asRecord(record.state);
+/** Validates a raw SessionState-shaped object into a clean SessionState. */
+export function parseSessionState(value: unknown): SessionState | null {
+  const raw = asRecord(value);
   if (!raw) return null;
   const sessionId = raw.sessionId;
   const phase = raw.phase;
@@ -199,6 +256,73 @@ export function readStateMessage(message: unknown): SessionState | null {
     };
   }
   return state;
+}
+
+/** Validates an incoming TG_STATE payload into a clean SessionState. */
+export function readStateMessage(message: unknown): SessionState | null {
+  const record = asRecord(message);
+  if (!record || record.type !== 'TG_STATE') return null;
+  return parseSessionState(record.state);
+}
+
+export interface TabStateQuery {
+  /** True when a content script answered (even if its state is null). */
+  responded: boolean;
+  state: SessionState | null;
+}
+
+/**
+ * Asks the content script in `tabId` for its authoritative session state.
+ * Never injects a script and never throws.
+ */
+export async function queryTabState(tabId: number): Promise<TabStateQuery> {
+  try {
+    const message: GetStateMessage = { type: 'TG_GET_STATE' };
+    const response = await sendToTab(tabId, message);
+    const record = asRecord(response);
+    if (!record || record.ok === false) return { responded: false, state: null };
+    return { responded: true, state: parseSessionState(record.state) };
+  } catch {
+    return { responded: false, state: null };
+  }
+}
+
+export interface BackgroundStateQuery {
+  session: ActiveSessionRecord | null;
+  state: SessionState | null;
+}
+
+function parseSessionRecord(value: unknown): ActiveSessionRecord | null {
+  const raw = asRecord(value);
+  if (!raw) return null;
+  const { tabId, windowId, sessionId } = raw;
+  if (typeof tabId !== 'number' || !Number.isFinite(tabId)) return null;
+  if (typeof windowId !== 'number' || !Number.isFinite(windowId)) return null;
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+  return { tabId, windowId, sessionId };
+}
+
+/**
+ * Asks the background worker for its cached record/state of a tab. Used as a
+ * fallback when the content script cannot answer (for example after the tab
+ * reloaded or the worker restarted).
+ */
+export async function queryBackgroundState(tabId: number): Promise<BackgroundStateQuery> {
+  try {
+    if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
+      return { session: null, state: null };
+    }
+    const message: GetStateMessage = { type: 'TG_GET_STATE', tabId };
+    const response = await chrome.runtime.sendMessage(message);
+    const record = asRecord(response) as Partial<BackgroundGetStateResponse> | null;
+    if (!record || record.ok !== true) return { session: null, state: null };
+    return {
+      session: parseSessionRecord(record.session),
+      state: parseSessionState(record.state),
+    };
+  } catch {
+    return { session: null, state: null };
+  }
 }
 
 export interface ExternalAbortInfo {

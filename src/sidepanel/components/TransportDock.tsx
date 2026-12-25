@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import type { SessionState } from '../../shared/messages';
 import { isLivePhase } from '../lib/chrome';
 import { formatCountdown, formatMultiplier } from '../lib/format';
@@ -22,6 +23,8 @@ interface TransportDockProps {
   onTogglePause: () => void;
   onResume: () => void;
   onLiveSpeed: (factor: number) => void;
+  /** Optional plan readout shown above the status while idle/terminal. */
+  children?: ComponentChildren;
 }
 
 /**
@@ -47,6 +50,7 @@ export function TransportDock({
   onTogglePause,
   onResume,
   onLiveSpeed,
+  children,
 }: TransportDockProps) {
   const live = isLivePhase(phase);
   const paused = phase === 'paused';
@@ -90,6 +94,7 @@ export function TransportDock({
       class={`dock dock--${phase}${live ? ' dock--live' : ''}`}
       aria-label="Session transport"
     >
+      {children ? <div class="dock__plan">{children}</div> : null}
       <div class="dock__status">
         <div class="dock__status-top">
           <span

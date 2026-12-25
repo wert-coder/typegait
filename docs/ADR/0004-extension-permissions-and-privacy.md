@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
-- **Version note:** Written for the initial browser release; the current extension release is v0.2.0. The permission and privacy decisions below remain in effect.
+- **Version note:** Written for the initial browser release; the current extension release is v0.3.0. The permission and privacy decisions below remain in effect; Revision 3 amended the storage and supervisor usage on 2026-12-25 (per-tab session records remain ids-only under `typegait.activeSession` as a JSON array; tab/window/visibility changes no longer abort sessions).
 - **Related:** [SAFETY.md](../SAFETY.md), [ARCHITECTURE.md](../ARCHITECTURE.md), [PLAN.md](../PLAN.md), [ADR-0003](0003-exact-field-lock-safety-default.md)
 
 ## Context
@@ -11,7 +11,7 @@ Typegait needs to:
 
 - show a persistent UI while the user clicks a field in a web page;
 - inject a content script only when a session is armed, not on every page view;
-- run a background supervisor that aborts sessions on tab or window changes;
+- run a background supervisor that tracks each tab's session and aborts it if its owning tab closes or navigates;
 - receive pause/resume and abort keyboard shortcuts;
 - remain fully local and offline, storing no pasted text or page content.
 
@@ -23,7 +23,7 @@ Manifest V3 permission choices affect user trust, the install warning, and store
 
 1. `permissions`:
    - `sidePanel` - host the main UI in the browser side panel.
-   - `storage` - read and write `typegait.activeSession` in `chrome.storage.session`.
+   - `storage` - read and write the ids-only session records under `typegait.activeSession` in `chrome.storage.session` (a JSON array of `{ tabId, windowId, sessionId }`; legacy single-record values are still accepted on restore).
    - `scripting` - inject the content script on demand with `chrome.scripting.executeScript`.
 2. `host_permissions`:
    - `http://*/*`
@@ -52,14 +52,14 @@ Manifest V3 permission choices affect user trust, the install warning, and store
 - No network requests from any extension context. No analytics, telemetry, accounts, or remote configuration.
 - No remote code. All scripts are bundled into `dist/`; the MV3 content security policy forbids remote script loading.
 - Pasted text, plans, and typed content stay in memory. They are never written to storage, logs, URLs, or the network.
-- The only stored value is `typegait.activeSession` in `chrome.storage.session`, a JSON-encoded `{ tabId, windowId, sessionId }` record written by the background worker when `TG_STATE` reports `countdown`, `active`, or `paused`, and removed on terminal phases and supervisor aborts. It contains identifiers only and is cleared at browser restart.
+- The only stored value is `typegait.activeSession` in `chrome.storage.session`: a JSON-encoded array of `{ tabId, windowId, sessionId }` records, one per live tab, written when `TG_STATE` reports `countdown`, `active`, or `paused` and removed for that tab on terminal phases and owning-tab close/navigation aborts (legacy single-record values are still accepted on restore). It contains identifiers only and is cleared at browser restart.
 - Timeline labels and `SessionState.targetLabel` contain generic descriptions, never page data.
 - No secrets or credentials are part of the extension.
 
 ## Why
 
 - **`sidePanel`.** The side panel stays open while the user clicks the target field in the page, which a toolbar popup cannot reliably do. It also hosts the Timing Studio and live status.
-- **`storage`.** The background supervisor needs a shared, worker-restart-safe record of which tab/window/session is active. `chrome.storage.session` keeps that record in memory for the browser session and avoids persisting anything across restarts. The background worker writes it when `TG_STATE` reports an active phase and removes it on terminal phases or supervisor aborts.
+- **`storage`.** The background supervisor needs shared, worker-restart-safe per-tab records of which tabs own live sessions. `chrome.storage.session` keeps those records in memory for the browser session and avoids persisting anything across restarts. The background worker writes them when `TG_STATE` reports an active phase and removes a tab's record on terminal phases or owning-tab close/navigation aborts.
 - **`scripting` + `http`/`https` host permissions.** Programmatic injection requires host access for the target tab. The user can arm from the side panel, inject on demand, re-inject after the content script is missing, and use keyboard commands routed by the background worker without depending on a fresh gesture grant. Limiting host permissions to `http` and `https` excludes `file://`, `chrome://`, `edge://`, extension pages, and other schemes.
 - **No `tabs` permission.** Tab ids, window ids, and tab/window lifecycle events do not require `tabs`. Typegait does not need tab titles, favicons, or browsing history. Host permissions still technically grant URL access on matching pages; Typegait does not read, log, or store URLs beyond targeting the armed tab.
 - **`commands` key.** The two keyboard commands are declared so the background worker receives them and the user can remap them in the browser's shortcut settings.
@@ -97,4 +97,4 @@ Host permissions cost a broader install warning and closer store review. That co
 - **Declarative `content_scripts` on all `http`/`https` pages.** Rejected. It injects code into every page view even when the user never uses Typegait, increasing attack surface and violating the on-demand design.
 - **`<all_urls>` host permission.** Rejected. It includes schemes Typegait does not support; `http` and `https` are sufficient.
 - **`tabs` permission.** Rejected as unnecessary for ids and lifecycle events and broader than needed.
-- **Optional host permissions.** Deferred. It would add a per-origin consent flow and complicate the arm/inject path; can be revisited after v0.2.
+- **Optional host permissions.** Deferred. It would add a per-origin consent flow and complicate the arm/inject path; can be revisited after v0.3.

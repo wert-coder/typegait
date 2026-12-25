@@ -1,7 +1,7 @@
 import type { ProfilePreset, RangeMs, TimingConfig } from './types';
 
-export const ENGINE_VERSION = '1.2.0';
-export const ALGORITHM_VERSION = '1.2.0';
+export const ENGINE_VERSION = '1.3.0';
+export const ALGORITHM_VERSION = '1.3.0';
 
 /** Validated WPM range for target speed. Fast presets and custom input can reach 10,000 WPM. */
 export const WPM_MIN = 10;
@@ -211,6 +211,27 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
     },
   },
   {
+    id: 'instant',
+    label: 'Instant',
+    description: 'Copy-paste speed. Runs the full plan with every delay set to zero.',
+    timing: {
+      mode: 'wpm',
+      targetWpm: 10_000,
+      targetDurationMs: 500,
+      countdownSec: 3,
+      mistakeRatePer100Chars: 1.5,
+      rewriteRatePer100Words: 0.8,
+      immediateCorrectionRatio: 0.75,
+      rhythmVariation: 0.45,
+      pauseScale: 0.25,
+      punctuationSlowdown: 1.05,
+      ...ranges(),
+      distractionRatePer100Words: 0.2,
+      lockKeyboard: true,
+      instant: true,
+    },
+  },
+  {
     id: 'distracted',
     label: 'Distracted',
     description: 'Slow and error-prone, with frequent rewinds and long pauses.',
@@ -253,6 +274,7 @@ export function cloneTiming(timing: TimingConfig): TimingConfig {
     distractionPauseMs: { ...timing.distractionPauseMs },
     distractionRatePer100Words: timing.distractionRatePer100Words,
     lockKeyboard: timing.lockKeyboard,
+    ...(timing.instant === true ? { instant: true } : {}),
   };
 }
 
@@ -341,6 +363,9 @@ export function getTimingIssues(timing: TimingConfig): string[] {
   checkNumber(issues, t.distractionRatePer100Words, 'distractionRatePer100Words', 0, 50);
   if (typeof t.lockKeyboard !== 'boolean') {
     issues.push(`lockKeyboard must be true or false (got ${String(t.lockKeyboard)}).`);
+  }
+  if (t.instant !== undefined && typeof t.instant !== 'boolean') {
+    issues.push(`instant must be true or false when set (got ${String(t.instant)}).`);
   }
   for (const rule of RANGE_RULES) checkRange(issues, t, rule);
   return issues;

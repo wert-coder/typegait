@@ -69,7 +69,12 @@ const ADVANCED_SINGLES: readonly SingleConfig[] = [
 ];
 
 /** Presets are listed from slowest to fastest so the fast end is obvious. */
-const ORDERED_PRESETS = [...PROFILE_PRESETS].sort((a, b) => a.timing.targetWpm - b.timing.targetWpm);
+const ORDERED_PRESETS = [...PROFILE_PRESETS].sort((a, b) => {
+  const ai = a.timing.instant === true ? 1 : 0;
+  const bi = b.timing.instant === true ? 1 : 0;
+  if (ai !== bi) return ai - bi;
+  return a.timing.targetWpm - b.timing.targetWpm;
+});
 
 /** Logarithmic slider mapping: slow speeds get as much travel as fast ones. */
 const SLIDER_STEPS = 1000;
@@ -168,7 +173,9 @@ export function RhythmCard({
             >
               {ORDERED_PRESETS.map((preset) => (
                 <option key={preset.id} value={preset.id}>
-                  {preset.label} · {formatInteger(preset.timing.targetWpm)} WPM
+                  {preset.timing.instant === true
+                    ? `${preset.label} · copy-paste speed`
+                    : `${preset.label} · ${formatInteger(preset.timing.targetWpm)} WPM`}
                 </option>
               ))}
               <option value="custom">Custom</option>
@@ -258,9 +265,15 @@ export function RhythmCard({
               {fieldErrors.targetWpm}
             </p>
           )}
-          <p class="sr-only" id="wpm-help">
-            Random human-paced delays; slips, rewinds and pauses add time on top.
-          </p>
+          {draft.instant ? (
+            <p class="field__hint" data-testid="instant-hint">
+              Instant ignores speed, pauses and pins — every step still runs and verifies.
+            </p>
+          ) : (
+            <p class="sr-only" id="wpm-help">
+              Random human-paced delays; slips, rewinds and pauses add time on top.
+            </p>
+          )}
         </div>
       ) : (
         <div class="speed-field">
@@ -306,9 +319,9 @@ export function RhythmCard({
           disabled={locked}
           onChange={(event) => onLockKeyboardChange(event.currentTarget.checked)}
         />
-        <span class="switch-row__text">
-          <span class="switch-row__label">Block keys while running</span>
-          <span class="switch-row__hint">{lockedHint}</span>
+        <span class="switch-row__label">Block keys while running</span>
+        <span class="switch-row__hint">
+          {draft.lockKeyboard ? 'Alt+Shift+X stops' : 'Typing stops it'}
         </span>
       </label>
 

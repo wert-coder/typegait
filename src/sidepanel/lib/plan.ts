@@ -116,6 +116,7 @@ export interface PlanSummary {
   countdownNote: string | null;
   wallWpm: number;
   activeWpm: number;
+  instant: boolean;
   totalOps: number;
 }
 
@@ -131,13 +132,17 @@ export function buildPlanSummary(plan: Plan): PlanSummary {
   const rewinds = `${stats.rewinds} ${stats.rewinds === 1 ? 'rewind' : 'rewinds'}`;
   const wallWpm = Number.isFinite(stats.wallWpm) ? stats.wallWpm : 0;
   const activeWpm = Number.isFinite(stats.activeWpm) ? stats.activeWpm : 0;
+  const instant = plan.timing.instant === true;
+  const speed = instant
+    ? 'Instant (no delays)'
+    : `${Math.round(wallWpm)} WPM wall / ${Math.round(activeWpm)} active`;
   const parts = [
     `${stats.chars} chars`,
     `${stats.words} words`,
     mistakes,
     rewinds,
     `ETA ${etaText}${countdownNote ? ` (${countdownNote})` : ''}`,
-    `${Math.round(wallWpm)} WPM wall / ${Math.round(activeWpm)} active`,
+    speed,
   ];
   return {
     line: parts.join(' · '),
@@ -147,6 +152,7 @@ export function buildPlanSummary(plan: Plan): PlanSummary {
     countdownNote,
     wallWpm,
     activeWpm,
+    instant,
     totalOps: stats.ops,
   };
 }

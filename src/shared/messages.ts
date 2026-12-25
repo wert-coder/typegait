@@ -97,6 +97,27 @@ export interface PingMessage {
   type: 'TG_PING';
 }
 
+/**
+ * Ask a content script or the background worker for the current session state
+ * of a tab. Content scripts answer with their authoritative in-page state;
+ * the background answers from its in-memory cache (ids and latest state only).
+ */
+export interface GetStateMessage {
+  type: 'TG_GET_STATE';
+  tabId?: number;
+}
+
+export interface GetStateResponse {
+  ok: true;
+  state: SessionState | null;
+}
+
+export interface BackgroundGetStateResponse {
+  ok: true;
+  session: ActiveSessionRecord | null;
+  state: SessionState | null;
+}
+
 export interface ExternalAbortBroadcast {
   type: 'TG_EXTERNAL_ABORT';
   tabId: number;
@@ -111,7 +132,8 @@ export type SidepanelToContentMessage =
   | AbortMessage
   | SetSpeedMessage
   | DismissHudMessage
-  | PingMessage;
+  | PingMessage
+  | GetStateMessage;
 
 export type BackgroundToContentMessage =
   | TogglePauseMessage
@@ -127,6 +149,10 @@ export interface PingResponse {
 
 export const SESSION_STORAGE_KEY = 'typegait.activeSession';
 
+/**
+ * Ids-only record of one live session. Persisted as a JSON array of these
+ * under SESSION_STORAGE_KEY in chrome.storage.session (never any text).
+ */
 export interface ActiveSessionRecord {
   tabId: number;
   windowId: number;

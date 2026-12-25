@@ -37,9 +37,15 @@ export function PlanCard({ plan, summary, empty, blocked, infeasible }: PlanCard
               <span class="plan-line__item">
                 <strong>{summary.etaText}</strong> ETA
               </span>
-              <span class="plan-line__item">
-                <strong>{formatInteger(Math.round(summary.activeWpm))}</strong> WPM active
-              </span>
+              {summary.instant ? (
+                <span class="plan-line__item" data-testid="plan-instant">
+                  <strong>Instant</strong> copy-paste
+                </span>
+              ) : (
+                <span class="plan-line__item">
+                  <strong>{formatInteger(Math.round(summary.activeWpm))}</strong> WPM active
+                </span>
+              )}
             </div>
             <p class="plan-meta">
               {formatInteger(plan.stats.chars)} chars · {formatInteger(plan.stats.words)} words ·{' '}

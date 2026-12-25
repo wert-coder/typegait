@@ -7,6 +7,7 @@ import {
   PROFILE_PRESETS,
   countTextStats,
   generatePlan,
+  getTimingIssues,
   normalizeInput,
   replayPlan,
   validatePlan,
@@ -188,8 +189,17 @@ function assertPlanInvariants(plan: Plan, expectedText?: string): void {
   expect(stats.activeDelayMs).toBeCloseTo(activeSum, 4);
   expect(stats.pauseDelayMs).toBeCloseTo(pauseSum, 4);
   expect(stats.totalDelayMs).toBeCloseTo(stats.activeDelayMs + stats.pauseDelayMs, 6);
-  expect(stats.activeWpm).toBeCloseTo((stats.chars / 5) / (stats.activeDelayMs / 60000), 6);
-  expect(stats.wallWpm).toBeCloseTo((stats.chars / 5) / (stats.totalDelayMs / 60000), 6);
+  if (plan.timing.instant === true) {
+    // Instant collapses every delay; zero-delay plans report 0 WPM rather than Infinity.
+    expect(stats.activeDelayMs).toBe(0);
+    expect(stats.pauseDelayMs).toBe(0);
+    expect(stats.totalDelayMs).toBe(0);
+    expect(stats.activeWpm).toBe(0);
+    expect(stats.wallWpm).toBe(0);
+  } else {
+    expect(stats.activeWpm).toBeCloseTo((stats.chars / 5) / (stats.activeDelayMs / 60000), 6);
+    expect(stats.wallWpm).toBeCloseTo((stats.chars / 5) / (stats.totalDelayMs / 60000), 6);
+  }
   expect(stats.feasibleMinMs).toBeLessThanOrEqual(stats.feasibleMaxMs + 1e-9);
   const tolerance = 1e-6 * Math.max(1, stats.feasibleMaxMs);
   if (stats.feasible) {
@@ -1507,6 +1517,70 @@ describe('high-speed human rhythm variance', () => {
     // Target WPM is measured over active typing time (12000 ms per word).
     const activeWpm = (plan.stats.chars / 5) / (plan.stats.activeDelayMs / 60_000);
     expect(activeWpm).toBeGreaterThan(2_500);
+  });
+});
+
+describe('Instant mode', () => {
+  it('keeps the full plan but sets every delay to zero', () => {
+    const preset = PROFILE_PRESETS.find((p) => p.id === 'instant');
+    expect(preset).toBeDefined();
+    expect(preset!.label).toBe('Instant');
+    expect(preset!.timing.instant).toBe(true);
+    expect(getTimingIssues(preset!.timing)).toEqual([]);
+
+    for (const seed of [0, 7, 42]) {
+      const plan = generatePlan({ text: MIXED_TEXT, timing: preset!.timing, seed });
+      assertPlanInvariants(plan, normalizeInput(MIXED_TEXT).text);
+      expect(plan.timing.instant).toBe(true);
+      expect(plan.stats.feasible).toBe(true);
+      expect(plan.stats.feasibleMinMs).toBe(0);
+      expect(plan.stats.feasibleMaxMs).toBe(0);
+      expect(plan.stats.totalDelayMs).toBe(0);
+      expect(plan.ops.every((op) => op.delayMs === 0)).toBe(true);
+      // Human shape survives: slips, rewinds and pauses are all still planned.
+      expect(plan.events.length).toBeGreaterThan(0);
+      expect(plan.stats.pauseOps).toBeGreaterThan(0);
+      expect(plan.stats.mistakes + plan.stats.rewinds).toBeGreaterThan(0);
+    }
+  });
+
+  it('ignores pins and duration/WPM targets while still replaying exactly', () => {
+    const instant = cloneTiming({ ...DEFAULT_TIMING, instant: true, mode: 'duration', targetDurationMs: 500 });
+    const base = generatePlan({ text: 'Pin a pause, then keep typing.', timing: instant, seed: 3 });
+    const pauseOp = base.ops.find((op) => op.kind === 'pause');
+    expect(pauseOp).toBeDefined();
+    const pinned = generatePlan({
+      text: 'Pin a pause, then keep typing.',
+      timing: instant,
+      seed: 3,
+      pins: { [pauseOp!.id]: 5_000 },
+    });
+    assertPlanInvariants(pinned, base.text);
+    expect(pinned.ops.every((op) => op.delayMs === 0 && op.pinned !== true)).toBe(true);
+    expect(pinned.stats.totalDelayMs).toBe(0);
+    expect(pinned.stats.feasible).toBe(true);
+  });
+
+  it('produces the same deterministic text and event set with instant on or off', () => {
+    const base = cloneTiming({ targetWpm: 62 });
+    const instant = cloneTiming({ ...base, instant: true });
+    const normal = generatePlan({ text: MIXED_TEXT, timing: base, seed: 11 });
+    const fast = generatePlan({ text: MIXED_TEXT, timing: instant, seed: 11 });
+    expect(fast.ops.map((op) => op.id)).toEqual(normal.ops.map((op) => op.id));
+    expect(fast.ops.map((op) => op.kind)).toEqual(normal.ops.map((op) => op.kind));
+    expect(fast.events).toEqual(normal.events);
+  });
+
+  it('rejects a non-boolean instant flag', () => {
+    expect(getTimingIssues({ ...DEFAULT_TIMING, instant: 'yes' as unknown as boolean }).join(' ')).toMatch(
+      /instant/i,
+    );
+    expect(getTimingIssues(cloneTiming({ ...DEFAULT_TIMING, instant: true }))).toEqual([]);
+    expect(getTimingIssues(cloneTiming({ ...DEFAULT_TIMING, instant: false }))).toEqual([]);
+    const off = generatePlan({ text: 'Hi', timing: cloneTiming({ ...DEFAULT_TIMING, instant: false }), seed: 1 });
+    expect(off.timing.instant).toBeUndefined();
+    const on = generatePlan({ text: 'Hi', timing: cloneTiming({ ...DEFAULT_TIMING, instant: true }), seed: 1 });
+    expect(on.timing.instant).toBe(true);
   });
 });
 

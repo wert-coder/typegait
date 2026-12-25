@@ -46,6 +46,7 @@ describe('constants and presets', () => {
       'turbo',
       'warp',
       'lightspeed',
+      'instant',
       'careful',
       'distracted',
     ] as const) {
@@ -86,6 +87,11 @@ describe('constants and presets', () => {
     expect(careful.pauseScale).toBeLessThan(average.pauseScale);
     expect(casual.pauseScale).toBeGreaterThan(average.pauseScale);
     expect(distracted.distractionRatePer100Words).toBeGreaterThan(casual.distractionRatePer100Words);
+
+    const instant = byId.instant!;
+    expect(instant.instant).toBe(true);
+    expect(instant.targetWpm).toBe(10_000);
+    expect(lightspeed.instant).toBeUndefined();
   });
 
   it('DEFAULT_TIMING is valid and not shared with preset timing objects', () => {

@@ -26,6 +26,10 @@ export const PROGRESS_EMIT_INTERVAL_MS = 100;
 export const PROGRESS_EMIT_EVERY_OPS = 3;
 /** Countdown HUD refresh interval. */
 export const COUNTDOWN_TICK_MS = 100;
+/** Instant mode time slice before yielding to the event loop (ms). */
+export const INSTANT_BATCH_MS = 8;
+/** Fallback per-op cap inside one instant slice for very heavy fields. */
+export const INSTANT_BATCH_MAX_OPS = 400;
 
 export type ActivePhase = 'countdown' | 'active' | 'paused';
 export type AnyPhase = SessionPhase | 'idle';
@@ -50,6 +54,36 @@ interface ResumeSnapshot {
   metrics: SessionMetrics;
   elapsedAccumMs: number;
   speedFactor: number;
+}
+
+/**
+ * Yield to the event loop without timer throttling. Background tabs clamp
+ * setTimeout to about once per second, but MessageChannel messages still run
+ * promptly, so instant typing keeps flowing while another tab or window is in
+ * front. Falls back to setTimeout(0) when MessageChannel is unavailable.
+ */
+export function yieldToMain(): Promise<void> {
+  if (typeof MessageChannel === 'function') {
+    return new Promise((resolve) => {
+      let settled = false;
+      const channel = new MessageChannel();
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        channel.port1.onmessage = null;
+        try {
+          channel.port1.close();
+          channel.port2.close();
+        } catch {
+          /* ports may already be closed */
+        }
+        resolve();
+      };
+      channel.port1.onmessage = finish;
+      channel.port2.postMessage(null);
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 export function isRunningPhase(phase: AnyPhase): phase is ActivePhase {
@@ -286,6 +320,9 @@ export class ContentController {
       case 'TG_PING':
         sendResponse(this.ping());
         return false;
+      case 'TG_GET_STATE':
+        sendResponse({ ok: true, state: this.getState() });
+        return false;
       case 'TG_ARM':
         sendResponse(this.arm(message as ArmMessage));
         return false;
@@ -421,7 +458,15 @@ export class ContentController {
   /* Active loop                                                            */
   /* ---------------------------------------------------------------------- */
 
+  private isInstantPlan(): boolean {
+    return this.plan?.timing?.instant === true;
+  }
+
   private async runSession(gen: number, startIndex = 0): Promise<void> {
+    if (this.isInstantPlan()) {
+      await this.runInstantSession(gen, startIndex);
+      return;
+    }
     const scheduler = this.scheduler;
     const ops = this.ops;
     if (!scheduler) return;
@@ -440,36 +485,7 @@ export class ContentController {
         // Immediately after every wait, and before executing the op: full guard.
         if (!this.guardOrAbort(gen)) return;
 
-        if (op.kind === 'type' || op.kind === 'backspace') {
-          const adapter = this.adapter;
-          const expected = this.expected;
-          if (!adapter || !expected) {
-            this.abortSession('lock-lost', 'The locked field is no longer available.');
-            return;
-          }
-          this.applying = true;
-          let edit: EditResult;
-          try {
-            edit = op.kind === 'type' ? adapter.type(op.text, expected) : adapter.backspace(expected);
-          } catch {
-            edit = { ok: false, reasonCode: 'verification-failed', message: 'The edit could not be applied.' };
-          } finally {
-            this.applying = false;
-          }
-          if (gen !== this.generation || this.phase !== 'active') return;
-          if (!edit.ok) {
-            this.abortWithRecovery('verification-failed', edit.message);
-            return;
-          }
-          this.expected = edit.state;
-          if (op.kind === 'type') {
-            this.metrics.typedOps += 1;
-          } else {
-            this.metrics.backspaces += 1;
-            if (op.role === 'correction') this.metrics.mistakesCorrected += 1;
-          }
-        }
-        // PauseOp: its delay has been served; there is no DOM edit.
+        if (!this.executeOp(gen, op)) return;
 
         if (gen !== this.generation || this.phase !== 'active') return;
         this.currentOpIndex = index + 1;
@@ -480,6 +496,99 @@ export class ContentController {
 
       if (gen !== this.generation || this.phase !== 'active') return;
       // Final verification before completing.
+      if (!this.guardOrAbort(gen)) return;
+      this.terminate('completed', undefined, 'Done');
+    } catch {
+      if (gen === this.generation && this.phase === 'active') {
+        this.abortSession('error', 'Unexpected error while typing.');
+      }
+    }
+  }
+
+  /**
+   * Execute one type/backspace op through the adapter with full guard,
+   * verification and metrics. Returns false when the session must stop.
+   * Pause ops have no DOM edit and return true.
+   */
+  private executeOp(gen: number, op: PlanOp): boolean {
+    if (op.kind !== 'type' && op.kind !== 'backspace') return true;
+    const adapter = this.adapter;
+    const expected = this.expected;
+    if (!adapter || !expected) {
+      this.abortSession('lock-lost', 'The locked field is no longer available.');
+      return false;
+    }
+    this.applying = true;
+    let edit: EditResult;
+    try {
+      edit = op.kind === 'type' ? adapter.type(op.text, expected) : adapter.backspace(expected);
+    } catch {
+      edit = { ok: false, reasonCode: 'verification-failed', message: 'The edit could not be applied.' };
+    } finally {
+      this.applying = false;
+    }
+    if (gen !== this.generation || this.phase !== 'active') return false;
+    if (!edit.ok) {
+      this.abortWithRecovery('verification-failed', edit.message);
+      return false;
+    }
+    this.expected = edit.state;
+    if (op.kind === 'type') {
+      this.metrics.typedOps += 1;
+    } else {
+      this.metrics.backspaces += 1;
+      if (op.role === 'correction') this.metrics.mistakesCorrected += 1;
+    }
+    return true;
+  }
+
+  /**
+   * Instant mode: run the complete deterministic plan (mistakes, rewinds,
+   * pauses and guards included) with every op delay treated as zero. Work is
+   * sliced into short batches and yields go through MessageChannel so a
+   * background tab keeps typing at full speed while still handling Pause/Stop.
+   */
+  private async runInstantSession(gen: number, startIndex = 0): Promise<void> {
+    const ops = this.ops;
+    const clock = (): number =>
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    try {
+      // Replace the timed initial settle with one non-throttled yield.
+      await yieldToMain();
+      if (gen !== this.generation || this.phase !== 'active') return;
+
+      let index = startIndex;
+      while (index < ops.length) {
+        const batchStart = clock();
+        let processed = 0;
+        while (index < ops.length) {
+          if (gen !== this.generation || this.phase !== 'active') return;
+          if (!this.guardOrAbort(gen)) return;
+          const op = ops[index];
+          if (!op) return;
+          if (!this.executeOp(gen, op)) return;
+          if (gen !== this.generation || this.phase !== 'active') return;
+          this.currentOpIndex = index + 1;
+          index += 1;
+          processed += 1;
+          this.opsSinceEmit += 1;
+          if (processed >= INSTANT_BATCH_MAX_OPS || clock() - batchStart >= INSTANT_BATCH_MS) break;
+        }
+
+        // Batch-level UI/state refresh only: DOM HUD per batch, state message
+        // at most ~10 times per second. Timers are not used to pace typing.
+        this.updateHud();
+        if (index >= ops.length || this.now() - this.lastEmitAt >= PROGRESS_EMIT_INTERVAL_MS) {
+          this.emitStateNow();
+        }
+        if (index >= ops.length) break;
+        await yieldToMain();
+        if (gen !== this.generation || this.phase !== 'active') return;
+      }
+
+      if (gen !== this.generation || this.phase !== 'active') return;
       if (!this.guardOrAbort(gen)) return;
       this.terminate('completed', undefined, 'Done');
     } catch {
@@ -572,6 +681,16 @@ export class ContentController {
       }
       this.phase = 'active';
       this.activeSegmentStart = this.now();
+      if (this.isInstantPlan()) {
+        // The instant loop exits when paused; restart it from the next op
+        // under a fresh generation so any stale yield cannot resume work.
+        this.generation += 1;
+        const gen = this.generation;
+        this.updateHud();
+        this.emitStateNow();
+        void this.runSession(gen, this.currentOpIndex);
+        return { ok: true, phase: 'active' };
+      }
       this.scheduler?.resume();
       this.updateHud();
       this.emitStateNow();
@@ -961,7 +1080,6 @@ export class ContentController {
     window.addEventListener('beforeunload', this.onBeforeUnload, true);
     document.addEventListener('selectionchange', this.onSelectionChange, true);
     document.addEventListener('input', this.onInput, true);
-    document.addEventListener('visibilitychange', this.onVisibilityChange, true);
     if (typeof MutationObserver === 'function') {
       this.observer = new MutationObserver(() => {
         if (!this.isLockedPhase() || !this.lockedTarget) return;
@@ -984,7 +1102,6 @@ export class ContentController {
     window.removeEventListener('beforeunload', this.onBeforeUnload, true);
     document.removeEventListener('selectionchange', this.onSelectionChange, true);
     document.removeEventListener('input', this.onInput, true);
-    document.removeEventListener('visibilitychange', this.onVisibilityChange, true);
     if (this.observer) {
       this.observer.disconnect();
       this.observer = null;
@@ -1063,13 +1180,6 @@ export class ContentController {
     if (!this.isLockedPhase()) return;
     if (!isAbortingKeydown(event)) return;
     this.abortWithRecovery('input-detected', 'Keyboard input detected');
-  };
-
-  private onVisibilityChange = (): void => {
-    if (!isRunningPhase(this.phase)) return;
-    if (document.visibilityState === 'hidden' || document.hidden === true) {
-      this.abortSession('visibility-hidden', 'The page became hidden.');
-    }
   };
 
   private onPageHide = (): void => {

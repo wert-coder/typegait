@@ -340,7 +340,7 @@ describe('resumable safety-guard aborts', () => {
     expect(input2.value).toBe('aZ');
   });
 
-  it('never keeps a snapshot for user stops, external aborts, visibility, or removed targets', async () => {
+  it('never keeps a snapshot for user stops, external aborts, hidden pages, or removed targets', async () => {
     // User stop.
     let input = await armActive([typeOp('a', 100), typeOp('b', 100)], { sessionId: 'stop-user' });
     await vi.advanceTimersByTimeAsync(INITIAL_SETTLE_MS + 120);
@@ -362,16 +362,22 @@ describe('resumable safety-guard aborts', () => {
     expect(lastState(mock)!.resumable).toBeUndefined();
     expect(resume().ok).toBe(false);
 
-    // Page hidden.
+    // Page hidden: typing keeps going in background tabs, and a later user
+    // stop still drops any snapshot.
     cleanupDom();
     resetOpSeq();
-    input = await armActive([typeOp('a', 100), typeOp('b', 100)], { sessionId: 'stop-hidden' });
+    input = await armActive([typeOp('a', 100), typeOp('b', 100)], { sessionId: 'keep-hidden' });
     setDocumentVisibility('hidden');
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(controller.getPhase()).toBe('aborted');
-    expect(lastState(mock)!.reasonCode).toBe('visibility-hidden');
-    expect(lastState(mock)!.resumable).toBeUndefined();
+    expect(controller.getPhase()).toBe('active');
+    expect(lastState(mock)!.phase).not.toBe('aborted');
     setDocumentVisibility('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(controller.getPhase()).toBe('active');
+    send(controller, { type: 'TG_ABORT', reason: 'user' });
+    expect(controller.getPhase()).toBe('aborted');
+    expect(lastState(mock)!.reasonCode).toBe('user');
+    expect(lastState(mock)!.resumable).toBeUndefined();
     expect(resume().ok).toBe(false);
 
     // Target removed from the DOM.

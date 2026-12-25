@@ -233,7 +233,14 @@ export function App() {
   }, []);
 
   const handleDraftField = useCallback((key: TimingDraftFieldKey, value: string) => {
-    setTimingDraft((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }));
+    setTimingDraft((prev) => {
+      if (prev[key] === value) return prev;
+      const next = { ...prev, [key]: value };
+      // Editing the pacing target leaves Instant mode; randomness/pause knobs
+      // still apply to the instant plan.
+      if (key === 'targetWpm' || key === 'targetDuration') next.instant = false;
+      return next;
+    });
     setProfileId('custom');
   }, []);
 
@@ -245,7 +252,7 @@ export function App() {
   const handleModeChange = useCallback(
     (mode: TimingMode) => {
       if (timingDraft.mode === mode) return;
-      setTimingDraft((prev) => ({ ...prev, mode }));
+      setTimingDraft((prev) => ({ ...prev, mode, instant: false }));
       setProfileId('custom');
     },
     [timingDraft.mode],
@@ -370,14 +377,6 @@ export function App() {
           onResetTiming={handleResetTiming}
         />
 
-        <PlanCard
-          plan={plan}
-          summary={planSummary}
-          empty={isEmpty}
-          blocked={planErrors.length > 0}
-          infeasible={infeasible}
-        />
-
         <WarningList warnings={warnings} />
 
         <TimelineCard
@@ -412,7 +411,15 @@ export function App() {
         onTogglePause={handleTogglePause}
         onResume={handleResume}
         onLiveSpeed={updateLiveSpeed}
-      />
+      >
+        <PlanCard
+          plan={plan}
+          summary={planSummary}
+          empty={isEmpty}
+          blocked={planErrors.length > 0}
+          infeasible={infeasible}
+        />
+      </TransportDock>
     </form>
   );
 }

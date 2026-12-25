@@ -96,8 +96,9 @@ export function generatePlan(request: PlanRequest): Plan {
 
   const activeDelayMs = solved.activeDelayMs;
   const totalDelayMs = solved.totalDelayMs;
-  const activeWpm = activeDelayMs > 0 ? (chars / 5) / (activeDelayMs / 60000) : 0;
-  const wallWpm = totalDelayMs > 0 ? (chars / 5) / (totalDelayMs / 60000) : 0;
+  const instant = timing.instant === true;
+  const activeWpm = instant ? 0 : activeDelayMs > 0 ? (chars / 5) / (activeDelayMs / 60000) : 0;
+  const wallWpm = instant ? 0 : totalDelayMs > 0 ? (chars / 5) / (totalDelayMs / 60000) : 0;
 
   const stats: PlanStats = {
     chars,

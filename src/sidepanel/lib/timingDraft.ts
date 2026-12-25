@@ -46,10 +46,11 @@ export interface TimingDraft {
   punctuationSlowdown: string;
   immediateCorrectionRatio: string;
   lockKeyboard: boolean;
+  instant: boolean;
 }
 
 export type TimingDraftKey = keyof TimingDraft;
-export type TimingDraftFieldKey = Exclude<TimingDraftKey, 'mode' | 'lockKeyboard'>;
+export type TimingDraftFieldKey = Exclude<TimingDraftKey, 'mode' | 'lockKeyboard' | 'instant'>;
 export type TimingDraftErrors = Partial<Record<TimingDraftFieldKey, string>>;
 
 export interface ParsedTimingDraft {
@@ -157,6 +158,7 @@ export function draftFromTiming(timing: TimingConfig): TimingDraft {
     punctuationSlowdown: draftNumber(timing.punctuationSlowdown),
     immediateCorrectionRatio: draftNumber(timing.immediateCorrectionRatio),
     lockKeyboard: timing.lockKeyboard,
+    instant: timing.instant === true,
   };
 }
 
@@ -182,6 +184,7 @@ export function cloneTiming(timing: TimingConfig): TimingConfig {
     distractionPauseMs: { ...timing.distractionPauseMs },
     distractionRatePer100Words: timing.distractionRatePer100Words,
     lockKeyboard: timing.lockKeyboard,
+    ...(timing.instant === true ? { instant: true } : {}),
   };
 }
 
@@ -207,7 +210,8 @@ export function timingEquals(a: TimingConfig, b: TimingConfig): boolean {
     sameRange(a.paragraphPauseMs, b.paragraphPauseMs) &&
     sameRange(a.distractionPauseMs, b.distractionPauseMs) &&
     a.distractionRatePer100Words === b.distractionRatePer100Words &&
-    a.lockKeyboard === b.lockKeyboard
+    a.lockKeyboard === b.lockKeyboard &&
+    (a.instant === true) === (b.instant === true)
   );
 }
 
@@ -352,6 +356,7 @@ export function parseTimingDraft(draft: TimingDraft, fallbackDurationMs: number)
     distractionPauseMs: { minMs: distractionMin as number, maxMs: distractionMax as number },
     distractionRatePer100Words: distractionRate as number,
     lockKeyboard: draft.lockKeyboard !== false,
+    ...(draft.instant === true ? { instant: true } : {}),
   };
   return { timing, errors: [], fieldErrors, validDurationMs: durationValid ? duration.ms : null };
 }

@@ -12,12 +12,17 @@ import type {
 } from '../../shared/messages';
 import {
   ensureContentScript,
+  getHttpTab,
   hasChromeTabs,
   isLivePhase,
   isTerminalPhase,
   makeSessionId,
+  queryBackgroundState,
+  queryTabState,
   readExternalAbort,
+  readPanelTabId,
   readStateMessage,
+  resolveStartTab,
   resolveTargetTab,
   sendToTab,
   type ExternalAbortInfo,
@@ -74,6 +79,8 @@ export function useSession(): SessionController {
   const phaseRef = useRef<UiPhase>('idle');
   const sessionIdRef = useRef<string | null>(null);
   const targetTabIdRef = useRef<number | null>(null);
+  /** Tab id encoded in this panel document's URL, if any. */
+  const [panelTabId] = useState<number | null>(() => readPanelTabId());
 
   const [sessionState, setSessionState] = useState<SessionState | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -299,6 +306,61 @@ export function useSession(): SessionController {
     [clearStopFallback, resetLiveSpeed, setPhaseBoth],
   );
 
+  /**
+   * Restores this tab's session after a tab/window switch or panel remount.
+   * The content script's TG_GET_STATE is authoritative. If no content script
+   * answers, the background's cached terminal state fills in; stale live
+   * records are never resurrected without a page script behind them.
+   */
+  const hydrateFromTab = useCallback(async () => {
+    if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+    if (!hasChromeTabs()) return;
+
+    let tabId: number | null = panelTabId;
+    if (tabId !== null && !(await getHttpTab(tabId))) tabId = null;
+    if (tabId === null) {
+      try {
+        const tab = await resolveTargetTab();
+        tabId = tab ? tab.id : null;
+      } catch {
+        tabId = null;
+      }
+    }
+    if (tabId === null) return;
+    if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+
+    const content = await queryTabState(tabId);
+    let state = content.state;
+    if (!state && !content.responded) {
+      const background = await queryBackgroundState(tabId);
+      if (background.state && isTerminalPhase(background.state.phase)) {
+        state = background.state;
+      }
+    }
+    if (!state) return;
+    if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+
+    targetTabIdRef.current = tabId;
+    sessionIdRef.current = state.sessionId;
+    stateTrackRef.current = { sessionId: state.sessionId, stateSeq: -1, resumable: false };
+    lastSpeedSentRef.current = null;
+    applyIncomingState(state);
+  }, [panelTabId, applyIncomingState]);
+
+  // Rehydrate once on mount and whenever the panel becomes visible again
+  // while it has no session of its own (for example a shared panel document
+  // that stayed open across a tab switch).
+  useEffect(() => {
+    void hydrateFromTab();
+    const onVisible = (): void => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+      if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+      void hydrateFromTab();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [hydrateFromTab]);
+
   // Single runtime message listener for the lifetime of the panel.
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
@@ -348,7 +410,9 @@ export function useSession(): SessionController {
 
         let tab;
         try {
-          tab = await resolveTargetTab();
+          // A per-tab panel always targets its own tab; a global/default
+          // panel falls back to the active http(s) tab.
+          tab = await resolveStartTab(panelTabId);
         } catch (error) {
           throw new Error(`Couldn't inspect open tabs: ${errorMessage(error)}`);
         }
@@ -430,7 +494,7 @@ export function useSession(): SessionController {
         setArming(false);
       }
     },
-    [clearStopFallback, setPhaseBoth],
+    [clearStopFallback, panelTabId, setPhaseBoth],
   );
 
   const stop = useCallback(async (): Promise<void> => {

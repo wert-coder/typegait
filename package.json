@@ -1,8 +1,8 @@
 {
   "name": "typegait",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Typegait — private, local-only typing into one locked field with human-like timing, pauses, and corrections, up to 10,000 WPM.",
+  "description": "Typegait — private, local-only typing into one locked field: human-like pacing up to 10,000 WPM or Instant copy-paste speed, persistent across tabs.",
   "type": "module",
   "engines": {
     "node": ">=20"

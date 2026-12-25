@@ -46,4 +46,25 @@ describe('timing draft keyboard lock and speed bounds', () => {
       expect(parsed.timing && timingEquals(parsed.timing, preset.timing), preset.id).toBe(true);
     }
   });
+
+  it('round-trips instant through draft, parse, clone and equality', () => {
+    const preset = PROFILE_PRESETS.find((candidate) => candidate.id === 'instant');
+    expect(preset).toBeDefined();
+    expect(preset!.timing.instant).toBe(true);
+    const draft = draftFromTiming(preset!.timing);
+    expect(draft.instant).toBe(true);
+    const parsed = parseTimingDraft(draft, 60_000);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.timing?.instant).toBe(true);
+    expect(parsed.timing && timingEquals(parsed.timing, preset!.timing)).toBe(true);
+
+    // Editing instant off yields a config without the optional flag.
+    expect(parseTimingDraft({ ...draft, instant: false }, 60_000).timing?.instant).toBeUndefined();
+    expect(timingEquals({ ...DEFAULT_TIMING, instant: true }, { ...DEFAULT_TIMING, instant: false })).toBe(false);
+
+    const cloned = cloneTiming({ ...DEFAULT_TIMING, instant: true });
+    expect(cloned.instant).toBe(true);
+    cloned.instant = false;
+    expect(cloneTiming(cloned).instant).toBeUndefined();
+  });
 });

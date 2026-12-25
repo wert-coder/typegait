@@ -48,7 +48,7 @@ export function ScriptCard({
         class="script-input"
         data-testid="text-input"
         value={value}
-        rows={4}
+        rows={3}
         maxLength={maxChars}
         spellcheck={false}
         autocomplete="off"

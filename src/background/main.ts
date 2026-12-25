@@ -2,22 +2,26 @@
  * Typegait background service worker (bundled as an IIFE to dist/background.js).
  *
  * Responsibilities:
- * - Open the side panel when the extension action icon is clicked.
- * - Route keyboard commands to the active tab.
- * - Track the one active session (tab + window + session id) in memory and
- *   chrome.storage.session, and hard-abort it when the locked tab/window loses
- *   focus or the page navigates away.
+ * - Open the side panel when the extension action icon is clicked, with a
+ *   per-tab panel path so each tab shows its own session state.
+ * - Route keyboard commands to the session that owns the active tab, the sole
+ *   live session, or the active tab.
+ * - Track every live session (one per tab, in memory and in
+ *   chrome.storage.session) so switching tabs, windows, or pages never stops a
+ *   running session. Only closing or navigating the owning tab hard-aborts it.
  *
- * Privacy: this worker stores only ids and reasons. It never sends or persists
- * any plan text, page content, or user input.
+ * Privacy: this worker stores only ids and session metadata in storage. It
+ * never sends or persists plan text, page content, or user input.
  */
 
 import {
   SESSION_STORAGE_KEY,
   type AbortMessage,
   type ActiveSessionRecord,
+  type BackgroundGetStateResponse,
   type BackgroundToContentMessage,
   type ExternalAbortBroadcast,
+  type GetStateMessage,
   type SessionPhase,
   type SessionState,
   type StateMessage,
@@ -35,19 +39,19 @@ const TERMINAL_PHASES: ReadonlySet<SessionPhase> = new Set<SessionPhase>([
   'error',
 ]);
 
-const REASON_TAB_CHANGED = 'Active tab changed';
-const REASON_WINDOW_CHANGED = 'Window focus changed';
-const REASON_WINDOW_LOST = 'Window lost focus';
 const REASON_TAB_CLOSED = 'Tab closed';
 const REASON_PAGE_NAVIGATED = 'Page navigated';
 
-/** Authoritative in-memory registration for the current active session. */
-let activeSession: ActiveSessionRecord | null = null;
+/** Live sessions keyed by owning tab id. */
+const sessions = new Map<number, ActiveSessionRecord>();
+
+/** Latest state reported per tab (memory only) for reattach queries. */
+const latestStates = new Map<number, SessionState>();
 
 /** Serializes lifecycle events so rapid tab/window changes cannot race. */
 let opChain: Promise<void> = Promise.resolve();
 
-/** Restores the persisted session once after the worker (re)starts. */
+/** Restores persisted sessions once after the worker (re)starts. */
 let restorePromise: Promise<void> | null = null;
 
 function enqueue(task: () => Promise<void> | void): Promise<void> {
@@ -60,6 +64,10 @@ function enqueue(task: () => Promise<void> | void): Promise<void> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isHttpUrl(value: unknown): value is string {
+  return typeof value === 'string' && /^https?:\/\//i.test(value);
 }
 
 function parseSessionRecord(raw: unknown): ActiveSessionRecord | null {
@@ -79,48 +87,74 @@ function parseSessionRecord(raw: unknown): ActiveSessionRecord | null {
   return { tabId, windowId, sessionId };
 }
 
-async function readStoredSession(): Promise<ActiveSessionRecord | null> {
-  try {
-    const area = chrome.storage?.session;
-    if (!area) return null;
-    const stored = await area.get(SESSION_STORAGE_KEY);
-    if (!isRecord(stored)) return null;
-    return parseSessionRecord(stored[SESSION_STORAGE_KEY]);
-  } catch {
-    return null;
-  }
-}
-
-async function writeStoredSession(record: ActiveSessionRecord): Promise<void> {
-  try {
-    const area = chrome.storage?.session;
-    if (!area) return;
-    await area.set({ [SESSION_STORAGE_KEY]: JSON.stringify(record) });
-  } catch {
-    // storage.session is best-effort; the in-memory record remains authoritative.
-  }
-}
-
-async function clearStoredSession(expectedSessionId?: string): Promise<void> {
-  try {
-    const area = chrome.storage?.session;
-    if (!area) return;
-    if (expectedSessionId !== undefined) {
-      const stored = await readStoredSession();
-      if (stored && stored.sessionId !== expectedSessionId) return;
+/**
+ * Accepts the current array payload, a legacy single-record object/string, or
+ * a JSON string of either. Keeps only valid ids-only records, one per tab.
+ */
+function parseSessionRecords(raw: unknown): ActiveSessionRecord[] {
+  let value: unknown = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value) as unknown;
+    } catch {
+      return [];
     }
-    await area.remove(SESSION_STORAGE_KEY);
+  }
+  const out: ActiveSessionRecord[] = [];
+  const seen = new Set<number>();
+  const add = (candidate: unknown): void => {
+    const record = parseSessionRecord(candidate);
+    if (!record || seen.has(record.tabId)) return;
+    seen.add(record.tabId);
+    out.push(record);
+  };
+  if (Array.isArray(value)) {
+    for (const item of value) add(item);
+  } else if (isRecord(value)) {
+    // Legacy single-record shape: { tabId, windowId, sessionId }.
+    add(value);
+  }
+  return out;
+}
+
+async function readStoredSessions(): Promise<ActiveSessionRecord[]> {
+  try {
+    const area = chrome.storage?.session;
+    if (!area) return [];
+    const stored = await area.get(SESSION_STORAGE_KEY);
+    if (!isRecord(stored)) return [];
+    return parseSessionRecords(stored[SESSION_STORAGE_KEY]);
   } catch {
-    // storage.session is best-effort; the in-memory record remains authoritative.
+    return [];
+  }
+}
+
+async function writeStoredSessions(): Promise<void> {
+  try {
+    const area = chrome.storage?.session;
+    if (!area) return;
+    const records = [...sessions.values()].sort((a, b) => a.tabId - b.tabId);
+    if (records.length === 0) {
+      await area.remove(SESSION_STORAGE_KEY);
+      return;
+    }
+    // Ids only: tabId, windowId, sessionId. Never any text or page data.
+    await area.set({
+      [SESSION_STORAGE_KEY]: JSON.stringify(
+        records.map(({ tabId, windowId, sessionId }) => ({ tabId, windowId, sessionId })),
+      ),
+    });
+  } catch {
+    // storage.session is best-effort; the in-memory map remains authoritative.
   }
 }
 
 function ensureRestored(): Promise<void> {
   if (!restorePromise) {
     restorePromise = (async () => {
-      const stored = await readStoredSession();
-      if (activeSession === null && stored) {
-        activeSession = stored;
+      const stored = await readStoredSessions();
+      for (const record of stored) {
+        if (!sessions.has(record.tabId)) sessions.set(record.tabId, record);
       }
     })();
   }
@@ -147,44 +181,64 @@ function broadcastToExtension(message: ExternalAbortBroadcast): Promise<void> {
   })();
 }
 
-function sendToActiveTab(message: BackgroundToContentMessage): Promise<void> {
-  return (async () => {
-    try {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      const tab = tabs[0];
-      if (!tab || typeof tab.id !== 'number') return;
-      await safeSendToTab(tab.id, message);
-    } catch {
-      // Query can reject when there is no active window; never throw.
-    }
-  })();
-}
-
-/**
- * Routes a keyboard command to the tab that owns the live session when one
- * is registered, so Pause/Continue works even if focus sits in the side panel
- * or another browser surface. Falls back to the active tab otherwise.
- */
-async function sendToSessionOrActiveTab(message: BackgroundToContentMessage): Promise<void> {
-  await ensureRestored();
-  const session = activeSession;
-  if (session) {
-    await safeSendToTab(session.tabId, message);
-    return;
+async function queryActiveTab(): Promise<chrome.tabs.Tab | null> {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return tabs[0] ?? null;
+  } catch {
+    return null;
   }
-  await sendToActiveTab(message);
 }
 
 /**
- * Hard-aborts a registered session from the background:
- * clears the registration first (so later events are no-ops), tells the locked
- * tab to stop, and broadcasts TG_EXTERNAL_ABORT to extension pages.
+ * Routes a keyboard command. Preference order:
+ * 1. the active tab, when it owns a live session;
+ * 2. the sole live session's tab (so Alt+Shift+P/X works while focus is in
+ *    another window or the side panel);
+ * 3. the active tab (the content script ignores commands when idle).
+ */
+async function sendCommandToSessionOrActiveTab(message: BackgroundToContentMessage): Promise<void> {
+  await ensureRestored();
+  // With exactly one live session, no tab lookup is needed: whichever tab is
+  // focused, that session (or the active tab's idle script) is the target.
+  if (sessions.size === 1) {
+    const only = sessions.values().next().value as ActiveSessionRecord | undefined;
+    if (only) {
+      await safeSendToTab(only.tabId, message);
+      return;
+    }
+  }
+  const active = await queryActiveTab();
+  const activeTabId = active && typeof active.id === 'number' ? active.id : null;
+  if (activeTabId !== null) {
+    await safeSendToTab(activeTabId, message);
+  }
+}
+
+/**
+ * Hard-aborts one registered session: clears its registration first (so later
+ * events are no-ops), tells the owning tab to stop (when reachable), and
+ * broadcasts TG_EXTERNAL_ABORT to extension pages.
  */
 async function externalAbort(session: ActiveSessionRecord, reason: string): Promise<void> {
-  if (activeSession && activeSession.sessionId === session.sessionId) {
-    activeSession = null;
+  const current = sessions.get(session.tabId);
+  if (current && current.sessionId === session.sessionId) {
+    sessions.delete(session.tabId);
+    await writeStoredSessions();
   }
-  await clearStoredSession(session.sessionId);
+
+  const cached = latestStates.get(session.tabId);
+  if (cached && cached.sessionId === session.sessionId) {
+    const label = reason.charAt(0).toLowerCase() + reason.slice(1);
+    latestStates.set(session.tabId, {
+      ...cached,
+      phase: 'aborted',
+      resumable: undefined,
+      reasonCode: reason === REASON_PAGE_NAVIGATED ? 'navigation' : 'external',
+      message: `Stopped — ${label}. Target field released.`,
+      updatedAt: Date.now(),
+    });
+  }
 
   const abortMessage: AbortMessage = { type: 'TG_ABORT', reason, external: true };
   const broadcast: ExternalAbortBroadcast = {
@@ -206,6 +260,7 @@ function handleStateMessage(message: StateMessage, sender: chrome.runtime.Messag
 
     const tab = sender.tab;
     if (!tab || typeof tab.id !== 'number') return;
+    const tabId = tab.id;
 
     const state = message.state as Partial<SessionState> | undefined;
     if (!state || typeof state !== 'object') return;
@@ -214,56 +269,34 @@ function handleStateMessage(message: StateMessage, sender: chrome.runtime.Messag
 
     const phase = state.phase as SessionPhase;
     if (ACTIVE_PHASES.has(phase)) {
+      latestStates.set(tabId, state as SessionState);
       const windowId = typeof tab.windowId === 'number' ? tab.windowId : chrome.windows.WINDOW_ID_NONE;
       const record: ActiveSessionRecord = {
-        tabId: tab.id,
+        tabId,
         windowId,
         sessionId: state.sessionId,
       };
-      const previous = activeSession;
-      activeSession = record;
+      const previous = sessions.get(tabId);
+      sessions.set(tabId, record);
       const unchanged =
-        previous !== null &&
-        previous.tabId === record.tabId &&
+        previous !== undefined &&
         previous.windowId === record.windowId &&
         previous.sessionId === record.sessionId;
       if (!unchanged) {
-        await writeStoredSession(record);
+        await writeStoredSessions();
       }
       return;
     }
 
     if (TERMINAL_PHASES.has(phase)) {
-      const matchesActive = activeSession !== null && activeSession.sessionId === state.sessionId;
-      if (matchesActive) {
-        activeSession = null;
+      latestStates.set(tabId, state as SessionState);
+      const existing = sessions.get(tabId);
+      // Only the session that owns this tab may clear it; a late terminal
+      // state from an older session must never drop a newer registration.
+      if (existing && existing.sessionId === state.sessionId) {
+        sessions.delete(tabId);
+        await writeStoredSessions();
       }
-      if (matchesActive || activeSession === null) {
-        await clearStoredSession(state.sessionId);
-      }
-    }
-  });
-}
-
-function handleTabActivated(activeInfo: chrome.tabs.TabActiveInfo): Promise<void> {
-  return enqueue(async () => {
-    await ensureRestored();
-    const session = activeSession;
-    if (!session) return;
-    if (activeInfo.tabId !== session.tabId || activeInfo.windowId !== session.windowId) {
-      await externalAbort(session, REASON_TAB_CHANGED);
-    }
-  });
-}
-
-function handleWindowFocusChanged(windowId: number): Promise<void> {
-  return enqueue(async () => {
-    await ensureRestored();
-    const session = activeSession;
-    if (!session) return;
-    if (windowId !== session.windowId) {
-      const reason = windowId === chrome.windows.WINDOW_ID_NONE ? REASON_WINDOW_LOST : REASON_WINDOW_CHANGED;
-      await externalAbort(session, reason);
     }
   });
 }
@@ -271,11 +304,12 @@ function handleWindowFocusChanged(windowId: number): Promise<void> {
 function handleTabRemoved(tabId: number): Promise<void> {
   return enqueue(async () => {
     await ensureRestored();
-    const session = activeSession;
-    if (!session || tabId !== session.tabId) return;
+    latestStates.delete(tabId);
+    const session = sessions.get(tabId);
+    if (!session) return;
 
-    activeSession = null;
-    await clearStoredSession(session.sessionId);
+    sessions.delete(tabId);
+    await writeStoredSessions();
     await broadcastToExtension({
       type: 'TG_EXTERNAL_ABORT',
       tabId: session.tabId,
@@ -289,8 +323,8 @@ function handleTabUpdated(tabId: number, changeInfo: chrome.tabs.TabChangeInfo):
   return enqueue(async () => {
     if (changeInfo.status !== 'loading') return;
     await ensureRestored();
-    const session = activeSession;
-    if (!session || tabId !== session.tabId) return;
+    const session = sessions.get(tabId);
+    if (!session) return;
     await externalAbort(session, REASON_PAGE_NAVIGATED);
   });
 }
@@ -312,50 +346,148 @@ function configureSidePanel(): void {
   }
 }
 
+/**
+ * Points the tab's side panel at sidepanel.html?tabId=<id> so each tab can
+ * show its own session after switches. Only http(s) tabs are touched; every
+ * failure is swallowed because per-tab panels are an enhancement, never a
+ * requirement for typing to work.
+ */
+function configureTabSidePanel(tabId: number, url?: string | null): void {
+  if (typeof chrome === 'undefined') return;
+  if (typeof tabId !== 'number' || !Number.isFinite(tabId) || tabId < 0) return;
+  if (!isHttpUrl(url)) return;
+  try {
+    const sidePanel = chrome.sidePanel as
+      | (typeof chrome.sidePanel & { setOptions?: (options: chrome.sidePanel.PanelOptions) => unknown })
+      | undefined;
+    if (!sidePanel || typeof sidePanel.setOptions !== 'function') return;
+    const result: unknown = sidePanel.setOptions({
+      tabId,
+      path: `sidepanel.html?tabId=${tabId}`,
+      enabled: true,
+    });
+    if (result && typeof (result as Promise<void>).catch === 'function') {
+      (result as Promise<void>).catch(() => {
+        // Tab may have closed or the panel API rejected briefly; safe to ignore.
+      });
+    }
+  } catch {
+    // Side panel API unavailable or rejected synchronously; ignore.
+  }
+}
+
+async function syncTabSidePanel(tabId: number, knownUrl?: string | null): Promise<void> {
+  if (isHttpUrl(knownUrl)) {
+    configureTabSidePanel(tabId, knownUrl);
+    return;
+  }
+  try {
+    if (typeof chrome === 'undefined' || !chrome.tabs || typeof chrome.tabs.get !== 'function') return;
+    const tab = await chrome.tabs.get(tabId);
+    configureTabSidePanel(tabId, tab?.url);
+  } catch {
+    // Tab closed before the lookup completed.
+  }
+}
+
+async function syncAllTabSidePanels(): Promise<void> {
+  try {
+    if (typeof chrome === 'undefined' || !chrome.tabs || typeof chrome.tabs.query !== 'function') return;
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (typeof tab.id === 'number' && isHttpUrl(tab.url)) configureTabSidePanel(tab.id, tab.url);
+    }
+  } catch {
+    // Query can reject when no window exists; never throw.
+  }
+}
+
+function handleGetStateRequest(
+  message: GetStateMessage,
+  sender: chrome.runtime.MessageSender,
+  sendResponse: (response: BackgroundGetStateResponse) => void,
+): void {
+  const senderTabId = sender?.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
+  const requestedTabId =
+    typeof message.tabId === 'number' && Number.isFinite(message.tabId) ? Math.trunc(message.tabId) : null;
+  const tabId = requestedTabId ?? senderTabId;
+
+  void enqueue(async () => {
+    await ensureRestored();
+    const session = tabId !== null ? (sessions.get(tabId) ?? null) : null;
+    const state = tabId !== null ? (latestStates.get(tabId) ?? null) : null;
+    try {
+      sendResponse({ ok: true, session, state });
+    } catch {
+      // The requesting page went away; ignore.
+    }
+  });
+}
+
 configureSidePanel();
 
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onInstalled?.addListener(() => {
     configureSidePanel();
+    void syncAllTabSidePanels();
   });
   chrome.runtime.onStartup?.addListener(() => {
     configureSidePanel();
+    void syncAllTabSidePanels();
   });
 
-  chrome.runtime.onMessage.addListener((message: unknown, sender: chrome.runtime.MessageSender) => {
-    if (!isRecord(message) || message.type !== 'TG_STATE') return;
-    void handleStateMessage(message as unknown as StateMessage, sender);
-  });
+  chrome.runtime.onMessage.addListener(
+    (message: unknown, sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void) => {
+      if (!isRecord(message)) return undefined;
+      if (message.type === 'TG_STATE') {
+        void handleStateMessage(message as unknown as StateMessage, sender);
+        return undefined;
+      }
+      if (message.type === 'TG_GET_STATE') {
+        handleGetStateRequest(message as unknown as GetStateMessage, sender, sendResponse as (response: BackgroundGetStateResponse) => void);
+        return true;
+      }
+      return undefined;
+    },
+  );
 }
 
 if (typeof chrome !== 'undefined' && chrome.commands) {
   chrome.commands.onCommand?.addListener((command: string) => {
     if (command === 'toggle-pause') {
-      void sendToSessionOrActiveTab({ type: 'TG_TOGGLE_PAUSE' });
+      void sendCommandToSessionOrActiveTab({ type: 'TG_TOGGLE_PAUSE' });
     } else if (command === 'abort-session') {
-      void sendToSessionOrActiveTab({ type: 'TG_ABORT', reason: 'Emergency shortcut' });
+      void sendCommandToSessionOrActiveTab({ type: 'TG_ABORT', reason: 'Emergency shortcut' });
     }
   });
 }
 
 if (typeof chrome !== 'undefined' && chrome.tabs) {
+  // Tab activation only updates the per-tab side panel target. It never
+  // aborts a session: sessions keep running while the user switches tabs.
   chrome.tabs.onActivated?.addListener((activeInfo: chrome.tabs.TabActiveInfo) => {
-    void handleTabActivated(activeInfo);
+    if (isRecord(activeInfo) && typeof activeInfo.tabId === 'number') {
+      void syncTabSidePanel(activeInfo.tabId);
+    }
   });
   chrome.tabs.onRemoved?.addListener((tabId: number) => {
     void handleTabRemoved(tabId);
   });
-  chrome.tabs.onUpdated?.addListener((tabId: number, changeInfo: chrome.tabs.TabChangeInfo) => {
-    if (changeInfo.status !== 'loading') return;
-    void handleTabUpdated(tabId, changeInfo);
-  });
+  chrome.tabs.onUpdated?.addListener(
+    (tabId: number, changeInfo: chrome.tabs.TabChangeInfo, tab?: chrome.tabs.Tab) => {
+      if (isRecord(changeInfo) && changeInfo.status === 'loading') {
+        void handleTabUpdated(tabId, changeInfo);
+      }
+      const changedUrl = isRecord(changeInfo) && typeof (changeInfo as { url?: unknown }).url === 'string'
+        ? ((changeInfo as { url: string }).url)
+        : undefined;
+      if (isRecord(changeInfo) && (changedUrl !== undefined || changeInfo.status === 'complete')) {
+        const url = (tab && typeof tab.url === 'string' ? tab.url : undefined) ?? changedUrl;
+        void syncTabSidePanel(tabId, url);
+      }
+    },
+  );
 }
 
-if (typeof chrome !== 'undefined' && chrome.windows) {
-  chrome.windows.onFocusChanged?.addListener((windowId: number) => {
-    void handleWindowFocusChanged(windowId);
-  });
-}
-
-// Kick off restoring any persisted session as soon as the worker wakes up.
+// Kick off restoring persisted sessions as soon as the worker wakes up.
 void ensureRestored();

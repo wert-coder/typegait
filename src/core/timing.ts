@@ -1,11 +1,11 @@
 import type { ProfilePreset, RangeMs, TimingConfig } from './types';
 
-export const ENGINE_VERSION = '1.1.0';
-export const ALGORITHM_VERSION = '1.1.0';
+export const ENGINE_VERSION = '1.2.0';
+export const ALGORITHM_VERSION = '1.2.0';
 
-/** Validated WPM range for target speed. Fast presets and custom input can reach 2,000 WPM. */
+/** Validated WPM range for target speed. Fast presets and custom input can reach 10,000 WPM. */
 export const WPM_MIN = 10;
-export const WPM_MAX = 2000;
+export const WPM_MAX = 10_000;
 
 /** Validated duration / countdown / knob bounds mirrored by the side panel. */
 export const DURATION_MIN_MS = 500;
@@ -21,9 +21,9 @@ export const PAUSE_SCALE_MAX = 2;
 
 /** Shared delay bounds used by every built-in profile. */
 const BASE_BOUNDS = {
-  // 1 ms keeps very fast targets (up to 2,000 WPM) feasible in WPM/duration modes.
+  // 1 ms keeps very fast targets (up to 10,000 WPM on typical text) feasible.
   activeDelayBoundsMs: { minMs: 1, maxMs: 520 },
-  backspaceIntervalMs: { minMs: 2, maxMs: 150 },
+  backspaceIntervalMs: { minMs: 1, maxMs: 150 },
   detectionDelayMs: { minMs: 180, maxMs: 650 },
   commaPauseMs: { minMs: 120, maxMs: 320 },
   sentencePauseMs: { minMs: 280, maxMs: 700 },
@@ -66,6 +66,7 @@ export const DEFAULT_TIMING: TimingConfig = {
   punctuationSlowdown: 1.35,
   ...ranges(),
   distractionRatePer100Words: 0.8,
+  lockKeyboard: true,
 };
 
 export const PROFILE_PRESETS: ProfilePreset[] = [
@@ -86,6 +87,7 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.5,
       ...ranges(),
       distractionRatePer100Words: 0.3,
+      lockKeyboard: true,
     },
   },
   {
@@ -105,6 +107,7 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.35,
       ...ranges(),
       distractionRatePer100Words: 0.8,
+      lockKeyboard: true,
     },
   },
   {
@@ -124,6 +127,7 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.25,
       ...ranges(),
       distractionRatePer100Words: 1.4,
+      lockKeyboard: true,
     },
   },
   {
@@ -143,6 +147,7 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.2,
       ...ranges(),
       distractionRatePer100Words: 0.5,
+      lockKeyboard: true,
     },
   },
   {
@@ -162,6 +167,7 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.1,
       ...ranges(),
       distractionRatePer100Words: 0.3,
+      lockKeyboard: true,
     },
   },
   {
@@ -181,6 +187,27 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.05,
       ...ranges(),
       distractionRatePer100Words: 0.15,
+      lockKeyboard: true,
+    },
+  },
+  {
+    id: 'lightspeed',
+    label: 'Lightspeed',
+    description: 'Instant-feeling burst for massive text with tiny human pauses.',
+    timing: {
+      mode: 'wpm',
+      targetWpm: 6000,
+      targetDurationMs: 4_000,
+      countdownSec: 3,
+      mistakeRatePer100Chars: 0.15,
+      rewriteRatePer100Words: 0.08,
+      immediateCorrectionRatio: 0.9,
+      rhythmVariation: 0.38,
+      pauseScale: 0.25,
+      punctuationSlowdown: 1.02,
+      ...ranges(),
+      distractionRatePer100Words: 0.05,
+      lockKeyboard: true,
     },
   },
   {
@@ -200,6 +227,7 @@ export const PROFILE_PRESETS: ProfilePreset[] = [
       punctuationSlowdown: 1.4,
       ...ranges(),
       distractionRatePer100Words: 8,
+      lockKeyboard: true,
     },
   },
 ];
@@ -224,6 +252,7 @@ export function cloneTiming(timing: TimingConfig): TimingConfig {
     paragraphPauseMs: { ...timing.paragraphPauseMs },
     distractionPauseMs: { ...timing.distractionPauseMs },
     distractionRatePer100Words: timing.distractionRatePer100Words,
+    lockKeyboard: timing.lockKeyboard,
   };
 }
 
@@ -310,6 +339,9 @@ export function getTimingIssues(timing: TimingConfig): string[] {
   checkNumber(issues, t.pauseScale, 'pauseScale', PAUSE_SCALE_MIN, PAUSE_SCALE_MAX);
   checkNumber(issues, t.punctuationSlowdown, 'punctuationSlowdown', 1, 3);
   checkNumber(issues, t.distractionRatePer100Words, 'distractionRatePer100Words', 0, 50);
+  if (typeof t.lockKeyboard !== 'boolean') {
+    issues.push(`lockKeyboard must be true or false (got ${String(t.lockKeyboard)}).`);
+  }
   for (const rule of RANGE_RULES) checkRange(issues, t, rule);
   return issues;
 }

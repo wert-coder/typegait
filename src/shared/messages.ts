@@ -46,6 +46,20 @@ export interface SessionState {
   reasonCode?: AbortReasonCode;
   metrics?: SessionMetrics;
   updatedAt: number;
+  /** True after a safety-guard abort that can be explicitly continued safely. */
+  resumable?: boolean;
+  /** True while physical keys are blocked for the locked field. */
+  keyboardLocked?: boolean;
+  /**
+   * Monotonic per-controller revision for emitted states of this session.
+   * Lets the panel distinguish a newer HUD-initiated Continue transition from
+   * stale in-flight states after a terminal phase.
+   */
+  stateSeq?: number;
+}
+
+export interface ResumeMessage {
+  type: 'TG_RESUME';
 }
 
 export interface StateMessage {
@@ -93,6 +107,7 @@ export interface ExternalAbortBroadcast {
 export type SidepanelToContentMessage =
   | ArmMessage
   | TogglePauseMessage
+  | ResumeMessage
   | AbortMessage
   | SetSpeedMessage
   | DismissHudMessage

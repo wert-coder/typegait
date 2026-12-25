@@ -47,8 +47,10 @@ function rangeForPause(reason: PauseReason, timing: TimingConfig): RangeMs {
 
 /**
  * Raw type delay for a type op. Deterministic in (seed, opId, atom, role,
- * timing). Jitter is log-normal-ish: exp(sigma * z) with sigma growing with
- * rhythmVariation; at rhythmVariation = 0 it stays nearly metronomic.
+ * timing). Human keystrokes are log-normally skewed and bursty: the spread
+ * grows with rhythmVariation, a baseline of randomness remains even at 0, and
+ * occasional micro-hesitations make consecutive keystrokes visibly uneven.
+ * The solver keeps this relative shape at every speed.
  */
 export function sampleTypeDelayMs(
   seed: number,
@@ -61,9 +63,14 @@ export function sampleTypeDelayMs(
   const cls = classifyAtom(atom);
   const slowdown = cls.slowed ? timing.punctuationSlowdown : 1;
   const roleFactor = role === 'retype' ? 1.04 : 1;
-  const sigma = 0.04 + 0.42 * timing.rhythmVariation;
+  const sigma = 0.14 + 0.46 * timing.rhythmVariation;
   const z = rng.normal();
-  const jitter = clamp(Math.exp(sigma * z), 0.3, 3);
+  let jitter = clamp(Math.exp(sigma * z), 0.25, 4);
+  // Occasional longer hesitation between keys (more likely with high variation).
+  const hesitationChance = 0.06 + 0.16 * timing.rhythmVariation;
+  if (rng.next() < hesitationChance) {
+    jitter *= 1.25 + 0.7 * rng.next();
+  }
   return BASE_TYPE_DELAY_MS * cls.weight * slowdown * roleFactor * jitter;
 }
 

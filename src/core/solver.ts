@@ -1,6 +1,5 @@
 import type { PlanOp, TimingConfig } from './types';
 import type { RawOp } from './emit';
-import { clamp } from './prng';
 
 export interface SolveResult {
   ops: PlanOp[];
@@ -13,41 +12,95 @@ export interface SolveResult {
   pauseDelayMs: number;
 }
 
-interface Entry {
+interface AllocEntry {
   index: number;
   raw: number;
   lo: number;
   hi: number;
-}
-
-const BISECTION_ITERATIONS = 110;
-
-function bisect(evaluate: (s: number) => number, sMax: number, target: number): number {
-  if (sMax <= 0) return 0;
-  let lo = 0;
-  let hi = sMax;
-  for (let iter = 0; iter < BISECTION_ITERATIONS; iter++) {
-    const mid = (lo + hi) / 2;
-    if (evaluate(mid) < target) lo = mid;
-    else hi = mid;
-    if (hi - lo <= 1e-14 * Math.max(1, hi)) break;
-  }
-  return (lo + hi) / 2;
-}
-
-function maxFactor(entries: readonly Entry[]): number {
-  let sMax = 0;
-  for (const entry of entries) {
-    if (entry.raw > 0 && entry.hi > 0) {
-      const ratio = entry.hi / entry.raw;
-      if (ratio > sMax) sMax = ratio;
-    }
-  }
-  return sMax;
+  /** True when the entry belongs to active typing time (type/backspace). */
+  active: boolean;
 }
 
 function roundMs(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+function capOf(entry: AllocEntry): number {
+  return Math.max(0, entry.hi - entry.lo);
+}
+
+/**
+ * Distribute `budget` (ms above every entry's lower bound) across entries in
+ * proportion to each entry's sampled raw delay, respecting per-entry caps.
+ *
+ * Unlike clamping a single raw * factor (which flattens every delay to the
+ * same floor at high speed), this keeps the human sampled shape at every
+ * speed: when the budget shrinks, delays shrink together but fast and slow
+ * keystrokes stay visibly different.
+ */
+function allocate(entries: readonly AllocEntry[], budget: number): number[] {
+  const n = entries.length;
+  const out = new Array<number>(n).fill(0);
+  if (n === 0) return out;
+
+  let totalCap = 0;
+  for (const entry of entries) totalCap += capOf(entry);
+  if (!(budget > 0)) return out;
+  if (budget >= totalCap) {
+    for (let i = 0; i < n; i++) out[i] = capOf(entries[i]!);
+    return out;
+  }
+
+  // Positive sampled raw delay is the proportional weight; fall back to equal
+  // weights when every sample is non-positive.
+  const weights = new Array<number>(n);
+  let weightSum = 0;
+  for (let i = 0; i < n; i++) {
+    const raw = entries[i]!.raw;
+    const weight = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    weights[i] = weight;
+    weightSum += weight;
+  }
+  if (!(weightSum > 0)) {
+    for (let i = 0; i < n; i++) weights[i] = 1;
+    weightSum = n;
+  }
+
+  // Water-filling: the entry with the smallest cap/weight ratio saturates first.
+  const order = entries.map((_, index) => index);
+  order.sort((a, b) => {
+    const ca = capOf(entries[a]!);
+    const cb = capOf(entries[b]!);
+    const ra = ca / weights[a]!;
+    const rb = cb / weights[b]!;
+    if (ra !== rb) return ra - rb;
+    return a - b;
+  });
+
+  let remaining = budget;
+  let remainingWeight = weightSum;
+  for (let k = 0; k < n; k++) {
+    const index = order[k]!;
+    const weight = weights[index]!;
+    if (remainingWeight <= 0) break;
+    const cap = capOf(entries[index]!);
+    const share = remaining * (weight / remainingWeight);
+    if (k === n - 1 || share >= cap - 1e-12) {
+      const take = Math.min(cap, Math.max(0, share));
+      out[index] = take;
+      remaining -= take;
+      remainingWeight -= weight;
+      continue;
+    }
+    // Nothing else saturates: every remaining entry shares proportionally.
+    for (let j = k; j < n; j++) {
+      const idx = order[j]!;
+      const part = remaining * (weights[idx]! / remainingWeight);
+      out[idx] = Math.min(capOf(entries[idx]!), Math.max(0, part));
+    }
+    break;
+  }
+  return out;
 }
 
 function buildOps(
@@ -117,63 +170,65 @@ function solveWpm(
   const bsLo = timing.backspaceIntervalMs.minMs;
   const bsHi = timing.backspaceIntervalMs.maxMs;
 
-  const typeEntries: Entry[] = [];
-  const backspaceEntries: Entry[] = [];
-  const pauseEntries: Entry[] = [];
-  let pinnedActive = 0;
-  let pauseTotal = 0;
+  const activeEntries: AllocEntry[] = [];
+  const delayByIndex = new Map<number, number>();
+  let pinnedActiveTotal = 0;
+  let pinnedPauseTotal = 0;
+  let pauseTotal = 0; // pinned pauses plus raw unpinned pauses
 
   for (let index = 0; index < rawOps.length; index++) {
     const op = rawOps[index]!;
     if (Object.prototype.hasOwnProperty.call(pins, op.id)) {
       const pin = pins[op.id]!;
-      if (op.kind === 'pause') pauseTotal += pin;
-      else pinnedActive += pin;
+      if (op.kind === 'pause') {
+        pinnedPauseTotal += pin;
+        pauseTotal += pin;
+      } else {
+        pinnedActiveTotal += pin;
+      }
       continue;
     }
     if (op.kind === 'type') {
-      typeEntries.push({ index, raw: op.rawDelayMs, lo: typeLo, hi: typeHi });
+      activeEntries.push({ index, raw: op.rawDelayMs, lo: typeLo, hi: typeHi, active: true });
     } else if (op.kind === 'backspace') {
-      backspaceEntries.push({ index, raw: op.rawDelayMs, lo: bsLo, hi: bsHi });
+      activeEntries.push({ index, raw: op.rawDelayMs, lo: bsLo, hi: bsHi, active: true });
     } else {
-      pauseEntries.push({ index, raw: op.rawDelayMs, lo: 0, hi: 0 });
+      // Unpinned pauses keep their sampled raw delay in WPM mode.
       pauseTotal += op.rawDelayMs;
+      delayByIndex.set(index, op.rawDelayMs);
     }
   }
 
-  const activeEntries = [...typeEntries, ...backspaceEntries];
-  let minActive = pinnedActive;
-  let maxActive = pinnedActive;
+  let minUnpinnedActive = 0;
+  let maxUnpinnedActive = 0;
   for (const e of activeEntries) {
-    minActive += e.lo;
-    maxActive += e.hi;
+    minUnpinnedActive += e.lo;
+    maxUnpinnedActive += e.hi;
   }
+  const minActive = pinnedActiveTotal + minUnpinnedActive;
+  const maxActive = pinnedActiveTotal + maxUnpinnedActive;
 
   const targetActiveMs = (chars * 12000) / timing.targetWpm;
   const eps = 1e-6 * Math.max(1, maxActive);
   const feasible = targetActiveMs >= minActive - eps && targetActiveMs <= maxActive + eps;
-  const sMax = maxFactor(activeEntries);
 
-  const evaluate = (s: number): number => {
-    let total = pinnedActive;
-    for (const e of activeEntries) total += clamp(e.raw * s, e.lo, e.hi);
-    return total;
-  };
+  const budget = targetActiveMs - pinnedActiveTotal - minUnpinnedActive;
+  const extra = allocate(activeEntries, budget);
 
-  let s: number;
-  if (targetActiveMs <= minActive) s = 0;
-  else if (targetActiveMs >= maxActive) s = sMax;
-  else s = bisect(evaluate, sMax, targetActiveMs);
+  for (let i = 0; i < activeEntries.length; i++) {
+    const entry = activeEntries[i]!;
+    delayByIndex.set(entry.index, entry.lo + extra[i]!);
+  }
 
-  const delayByIndex = new Map<number, number>();
-  for (const e of activeEntries) delayByIndex.set(e.index, clamp(e.raw * s, e.lo, e.hi));
-  for (const e of pauseEntries) delayByIndex.set(e.index, e.raw);
+  // `pinnedPauseTotal` is already inside `pauseTotal`; keep the variable read
+  // explicit so the feasibility math stays obvious.
+  void pinnedPauseTotal;
+  const feasibleMinMs = minActive + pauseTotal;
+  const feasibleMaxMs = maxActive + pauseTotal;
 
   const ops = buildOps(rawOps, pins, (_op, index) => delayByIndex.get(index) ?? 0);
   const measured = measure(ops);
 
-  const feasibleMinMs = minActive + pauseTotal;
-  const feasibleMaxMs = maxActive + pauseTotal;
   let infeasibleReason: string | undefined;
   if (!feasible) {
     if (targetActiveMs < minActive) {
@@ -205,55 +260,47 @@ function solveDuration(
   const bsLo = timing.backspaceIntervalMs.minMs;
   const bsHi = timing.backspaceIntervalMs.maxMs;
 
-  const entries: Entry[] = [];
+  const entries: AllocEntry[] = [];
   let fixedTotal = 0;
-  let minTotal = 0;
-  let maxTotal = 0;
-  let pauseUpperTotal = 0;
+  let minUnpinnedTotal = 0;
+  let maxUnpinnedTotal = 0;
 
   for (let index = 0; index < rawOps.length; index++) {
     const op = rawOps[index]!;
     if (Object.prototype.hasOwnProperty.call(pins, op.id)) {
-      const pin = pins[op.id]!;
-      fixedTotal += pin;
+      fixedTotal += pins[op.id]!;
       continue;
     }
     if (op.kind === 'type') {
-      entries.push({ index, raw: op.rawDelayMs, lo: typeLo, hi: typeHi });
-      minTotal += typeLo;
-      maxTotal += typeHi;
+      entries.push({ index, raw: op.rawDelayMs, lo: typeLo, hi: typeHi, active: true });
+      minUnpinnedTotal += typeLo;
+      maxUnpinnedTotal += typeHi;
     } else if (op.kind === 'backspace') {
-      entries.push({ index, raw: op.rawDelayMs, lo: bsLo, hi: bsHi });
-      minTotal += bsLo;
-      maxTotal += bsHi;
+      entries.push({ index, raw: op.rawDelayMs, lo: bsLo, hi: bsHi, active: true });
+      minUnpinnedTotal += bsLo;
+      maxUnpinnedTotal += bsHi;
     } else {
       const hi = op.rawDelayMs * 5;
-      entries.push({ index, raw: op.rawDelayMs, lo: 0, hi });
-      pauseUpperTotal += hi;
+      entries.push({ index, raw: op.rawDelayMs, lo: 0, hi, active: false });
+      maxUnpinnedTotal += hi;
     }
   }
 
-  const feasibleMinMs = fixedTotal + minTotal;
-  const feasibleMaxMs = fixedTotal + maxTotal + pauseUpperTotal;
+  const feasibleMinMs = fixedTotal + minUnpinnedTotal;
+  const feasibleMaxMs = fixedTotal + maxUnpinnedTotal;
 
   const target = timing.targetDurationMs;
   const eps = 1e-6 * Math.max(1, feasibleMaxMs);
   const feasible = target >= feasibleMinMs - eps && target <= feasibleMaxMs + eps;
 
-  const evaluate = (s: number): number => {
-    let total = fixedTotal;
-    for (const e of entries) total += clamp(e.raw * s, e.lo, e.hi);
-    return total;
-  };
-
-  const sMax = maxFactor(entries);
-  let s: number;
-  if (target <= feasibleMinMs) s = 0;
-  else if (target >= feasibleMaxMs) s = sMax;
-  else s = bisect(evaluate, sMax, target);
+  const budget = target - fixedTotal - minUnpinnedTotal;
+  const extra = allocate(entries, budget);
 
   const delayByIndex = new Map<number, number>();
-  for (const e of entries) delayByIndex.set(e.index, clamp(e.raw * s, e.lo, e.hi));
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    delayByIndex.set(entry.index, entry.lo + extra[i]!);
+  }
 
   const ops = buildOps(rawOps, pins, (_op, index) => delayByIndex.get(index) ?? 0);
   const measured = measure(ops);
@@ -281,9 +328,12 @@ function solveDuration(
 
 /**
  * Solve op delays for the requested timing mode. Pinned ops keep their exact
- * pin value in both modes and are excluded from scaling. Regardless of mode,
- * feasibility bounds describe the achievable total delay range (including
- * pauses and pins).
+ * pin value in both modes and are excluded from scaling. Unpinned delays are
+ * placed above their lower bounds by sharing the remaining time budget in
+ * proportion to their sampled raw delays (capped at their upper bounds), which
+ * preserves human timing variance at every speed instead of clipping all fast
+ * keystrokes to the same floor. Feasibility bounds describe the achievable
+ * total delay range (including pauses and pins).
  */
 export function solveTiming(
   rawOps: readonly RawOp[],

@@ -1437,6 +1437,79 @@ describe('timing modes and solvers', () => {
   });
 });
 
+describe('high-speed human rhythm variance', () => {
+  const TEXT = 'Pack my box with five dozen liquor jugs and then let Typegait type every word back exactly as planned. '.repeat(3);
+  const quiet = cloneTiming({
+    mistakeRatePer100Chars: 0,
+    rewriteRatePer100Words: 0,
+    distractionRatePer100Words: 0,
+  });
+
+  function typeDelays(wpm: number): number[] {
+    const plan = generatePlan({
+      text: TEXT,
+      timing: { ...quiet, mode: 'wpm', targetWpm: wpm, pauseScale: 0.25 },
+      seed: 7,
+    });
+    expect(plan.stats.feasible).toBe(true);
+    expect(replayPlan(plan)).toBe(plan.text);
+    return plan.ops.filter((op) => op.kind === 'type').map((op) => op.delayMs);
+  }
+
+  function coefficientOfVariation(values: readonly number[]): number {
+    const mean = values.reduce((a, b) => a + b, 0) / values.length;
+    const variance = values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length;
+    return Math.sqrt(variance) / mean;
+  }
+
+  it('keeps noticeable jitter at 1,000, 2,000, 6,000 and 10,000 WPM', () => {
+    for (const wpm of [1_000, 2_000, 6_000, 10_000]) {
+      const delays = typeDelays(wpm);
+      expect(delays.length).toBeGreaterThan(300);
+      expect(new Set(delays).size).toBeGreaterThan(100);
+      expect(Math.min(...delays)).toBeGreaterThan(0);
+      expect(Math.max(...delays)).toBeGreaterThan(Math.min(...delays) * 1.4);
+      // Even with rounding to 0.1 ms at 10,000 WPM, variation stays visible.
+      expect(coefficientOfVariation(delays)).toBeGreaterThan(0.05);
+    }
+  });
+
+  it('has far more delay variance than a robotic constant interval at 6,000 WPM', () => {
+    const delays = typeDelays(6_000);
+    const mean = delays.reduce((a, b) => a + b, 0) / delays.length;
+    expect(coefficientOfVariation(delays)).toBeGreaterThan(0.18);
+    expect(Math.min(...delays)).toBeLessThan(mean * 0.8);
+    expect(Math.max(...delays)).toBeGreaterThan(mean * 1.5);
+    expect(delays.some((d) => Math.abs(d - mean) > mean * 0.35)).toBe(true);
+  });
+
+  it('samples a different rhythm for different seeds at the same high speed', () => {
+    const timing = { ...quiet, mode: 'wpm' as const, targetWpm: 6_000, pauseScale: 0.25 };
+    const a = generatePlan({ text: TEXT, timing, seed: 1 });
+    const b = generatePlan({ text: TEXT, timing, seed: 2 });
+    const da = a.ops.filter((op) => op.kind === 'type').map((op) => op.delayMs);
+    const db = b.ops.filter((op) => op.kind === 'type').map((op) => op.delayMs);
+    expect(da).not.toEqual(db);
+    const meanA = da.reduce((x, y) => x + y, 0) / da.length;
+    const meanB = db.reduce((x, y) => x + y, 0) / db.length;
+    expect(meanA).toBeCloseTo(meanB, 1);
+    expect(a.stats.totalDelayMs).toBeGreaterThan(0);
+  });
+
+  it('generates exact replayable plans with the Lightspeed preset', () => {
+    const preset = PROFILE_PRESETS.find((p) => p.id === 'lightspeed')!;
+    expect(preset.timing.targetWpm).toBeGreaterThan(2_000);
+    expect(preset.timing.lockKeyboard).toBe(true);
+    const plan = generatePlan({ text: TEXT, timing: preset.timing, seed: 11 });
+    expect(plan.stats.feasible).toBe(true);
+    expect(replayPlan(plan)).toBe(plan.text);
+    expect(validatePlan(plan).errors).toEqual([]);
+    // Target WPM is measured over active typing time (12000 ms per word).
+    const activeWpm = (plan.stats.chars / 5) / (plan.stats.activeDelayMs / 60_000);
+    expect(activeWpm).toBeGreaterThan(2_500);
+  });
+});
+
 describe('performance smoke', () => {
   it('generates a 10k-character plan quickly', () => {
     const base =

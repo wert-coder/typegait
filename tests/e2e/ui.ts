@@ -195,8 +195,25 @@ export async function expectNoErrorBanner(page: Page): Promise<void> {
  * `fill()` when supported and falls back to the native value setter for range
  * inputs or other controls that reject `fill()`.
  */
+/** Opens any closed <details> ancestors so a tucked-away control becomes visible. */
+export async function openAncestors(locator: Locator): Promise<void> {
+  await locator
+    .evaluate((element) => {
+      let node: HTMLElement | null = element as HTMLElement;
+      while (node) {
+        const parentEl: HTMLElement | null = node.parentElement;
+        if (parentEl && parentEl.tagName === 'DETAILS' && !(parentEl as HTMLDetailsElement).open) {
+          (parentEl as HTMLDetailsElement).open = true;
+        }
+        node = parentEl;
+      }
+    })
+    .catch(() => undefined);
+}
+
 export async function setField(page: Page, testId: string, value: string | number): Promise<void> {
   const locator = byTestId(page, testId);
+  await openAncestors(locator);
   await locator.waitFor({ state: 'visible', timeout: 10_000 });
   const text = String(value);
   try {
@@ -379,7 +396,10 @@ export async function waitForPartialTyping(
 }
 
 /** Locates a control inside the content script's open Shadow DOM HUD. */
-export function hudControl(fixture: Page, testId: 'hud-stop' | 'hud-pause' | 'hud-status'): Locator {
+export function hudControl(
+  fixture: Page,
+  testId: 'hud-stop' | 'hud-pause' | 'hud-resume' | 'hud-status' | 'hud-detail',
+): Locator {
   return fixture.locator('#typegait-hud-host').locator(`[data-testid="${testId}"]`);
 }
 

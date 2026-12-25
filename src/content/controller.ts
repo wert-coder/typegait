@@ -30,6 +30,28 @@ export const COUNTDOWN_TICK_MS = 100;
 export type ActivePhase = 'countdown' | 'active' | 'paused';
 export type AnyPhase = SessionPhase | 'idle';
 
+export interface ResumeResult {
+  ok: boolean;
+  phase: AnyPhase;
+  error?: string;
+  reasonCode?: AbortReasonCode;
+  message?: string;
+}
+
+interface ResumeSnapshot {
+  plan: Plan;
+  ops: PlanOp[];
+  planOpCount: number;
+  currentOpIndex: number;
+  lockedTarget: HTMLElement;
+  adapter: FieldAdapter;
+  expected: FieldState;
+  targetLabel?: string;
+  metrics: SessionMetrics;
+  elapsedAccumMs: number;
+  speedFactor: number;
+}
+
 export function isRunningPhase(phase: AnyPhase): phase is ActivePhase {
   return phase === 'countdown' || phase === 'active' || phase === 'paused';
 }
@@ -78,6 +100,11 @@ export function isAbortingKeydown(
   if (key === 'Backspace' || key === 'Enter' || key === 'Tab' || key === 'Delete') return true;
   // Printable keys have single-character key values (letters, digits, punctuation, space).
   return key.length === 1;
+}
+
+/** True for pure modifier keys (and empty key values), which never type text. */
+export function isModifierKey(key: string): boolean {
+  return key === '' || MODIFIER_KEYS.has(key);
 }
 
 export function validateArmMessage(message: ArmMessage): string | null {
@@ -179,9 +206,17 @@ export class ContentController {
   private expected: FieldState | null = null;
   private scheduler: TimingScheduler | null = null;
   private generation = 0;
+  /** Strictly increasing revision attached to every built SessionState. */
+  private stateSeq = 0;
   private applying = false;
   /** True while a pause was requested during countdown, before any target lock. */
   private pausedBeforeLock = false;
+  /**
+   * Recovery snapshot kept only after a safety-guard abort. It holds the exact
+   * target, adapter and expected field state so an explicit Continue can
+   * re-verify everything before finishing the remaining ops. Never auto-resumed.
+   */
+  private resumeSnapshot: ResumeSnapshot | null = null;
 
   private countdownTimer: ReturnType<typeof setTimeout> | null = null;
   private countdownEndsAt = 0;
@@ -204,6 +239,9 @@ export class ContentController {
       },
       onDismiss: () => {
         this.dismissHud();
+      },
+      onResume: () => {
+        this.resumeSession();
       },
     });
   }
@@ -262,6 +300,9 @@ export class ContentController {
         return false;
       case 'TG_DISMISS_HUD':
         sendResponse({ ok: true, dismissed: this.dismissHud(), phase: this.phase });
+        return false;
+      case 'TG_RESUME':
+        sendResponse(this.resumeSession());
         return false;
       default:
         return false;
@@ -380,7 +421,7 @@ export class ContentController {
   /* Active loop                                                            */
   /* ---------------------------------------------------------------------- */
 
-  private async runSession(gen: number): Promise<void> {
+  private async runSession(gen: number, startIndex = 0): Promise<void> {
     const scheduler = this.scheduler;
     const ops = this.ops;
     if (!scheduler) return;
@@ -388,7 +429,7 @@ export class ContentController {
       const settled = await scheduler.wait(INITIAL_SETTLE_MS, { pinned: true });
       if (settled === 'aborted' || gen !== this.generation || this.phase !== 'active') return;
 
-      for (let index = 0; index < ops.length; index += 1) {
+      for (let index = startIndex; index < ops.length; index += 1) {
         if (!this.guardOrAbort(gen)) return;
         const op = ops[index];
         if (!op) return;
@@ -417,7 +458,7 @@ export class ContentController {
           }
           if (gen !== this.generation || this.phase !== 'active') return;
           if (!edit.ok) {
-            this.abortSession('verification-failed', edit.message);
+            this.abortWithRecovery('verification-failed', edit.message);
             return;
           }
           this.expected = edit.state;
@@ -452,7 +493,7 @@ export class ContentController {
     if (gen !== this.generation || this.phase !== 'active') return false;
     const failure = this.guardLock();
     if (failure) {
-      this.abortSession(failure.reasonCode, failure.message);
+      this.abortWithRecovery(failure.reasonCode, failure.message);
       return false;
     }
     return true;
@@ -526,7 +567,7 @@ export class ContentController {
       // Re-verify lock/caret before continuing.
       const failure = this.guardLock();
       if (failure) {
-        this.abortSession(failure.reasonCode, failure.message);
+        this.abortWithRecovery(failure.reasonCode, failure.message);
         return { ok: false, phase: this.phase };
       }
       this.phase = 'active';
@@ -574,16 +615,119 @@ export class ContentController {
   }
 
   /**
-   * Hard abort. No auto-resume, no retry, no relock. Clears timers/listeners,
-   * drops plan/target references, updates the HUD and emits state immediately.
+   * Explicit Continue after a safety-guard abort. Never called automatically:
+   * the same locked field, visibility, editability, focus, exact value and
+   * expected caret must all verify again before the remaining ops resume from
+   * `currentOpIndex`. On any mismatch the snapshot is dropped and the session
+   * stays safely aborted with the failure reason.
    */
-  abortSession(reasonCode: AbortReasonCode, message: string, phase: 'aborted' | 'error' = 'aborted'): boolean {
+  resumeSession(): ResumeResult {
+    if (isRunningPhase(this.phase)) {
+      return { ok: false, phase: this.phase, error: 'A session is already running.' };
+    }
+    const snapshot = this.resumeSnapshot;
+    if (this.phase !== 'aborted' || !snapshot) {
+      return { ok: false, phase: this.phase, error: 'Nothing to continue.' };
+    }
+
+    // Restore the exact live refs so guardLock() re-verifies the same field
+    // (connected, visible, editable, focused) and the expected value/caret.
+    this.plan = snapshot.plan;
+    this.ops = snapshot.ops;
+    this.planOpCount = snapshot.planOpCount;
+    this.currentOpIndex = snapshot.currentOpIndex;
+    this.lockedTarget = snapshot.lockedTarget;
+    this.adapter = snapshot.adapter;
+    this.expected = snapshot.expected;
+    this.targetLabel = snapshot.targetLabel;
+    this.metrics = { ...snapshot.metrics };
+    this.elapsedAccumMs = snapshot.elapsedAccumMs;
+    this.speedFactor = snapshot.speedFactor;
+    this.message = undefined;
+    this.reasonCode = undefined;
+
+    const failure = this.guardLock();
+    if (failure) {
+      this.resumeSnapshot = null;
+      this.plan = null;
+      this.ops = [];
+      this.lockedTarget = null;
+      this.adapter = null;
+      this.expected = null;
+      this.reasonCode = failure.reasonCode;
+      this.message = failure.message;
+      this.updateHud();
+      this.emitStateNow();
+      return {
+        ok: false,
+        phase: this.phase,
+        error: failure.message,
+        reasonCode: failure.reasonCode,
+        message: failure.message,
+      };
+    }
+
+    // Re-verification passed: resume the remaining ops from the saved index.
+    this.resumeSnapshot = null;
+    this.pausedBeforeLock = false;
+    this.countdownRemainingMs = undefined;
+    this.activeSegmentStart = this.now();
+    const scheduler = new TimingScheduler(() => this.now());
+    if (this.speedFactor !== 1) scheduler.setSpeed(this.speedFactor);
+    this.scheduler = scheduler;
+    this.phase = 'active';
+    this.generation += 1;
+    const gen = this.generation;
+    this.attachSafetyListeners();
+    this.updateHud();
+    this.emitStateNow();
+    void this.runSession(gen, this.currentOpIndex);
+    return { ok: true, phase: 'active' };
+  }
+
+  /**
+   * Hard abort. No auto-resume, no retry, no relock. Guard-originated aborts
+   * may retain a recovery snapshot that only an explicit TG_RESUME can use
+   * after re-verifying the field; all other aborts drop it.
+   */
+  abortSession(
+    reasonCode: AbortReasonCode,
+    message: string,
+    phase: 'aborted' | 'error' = 'aborted',
+    resumable = false,
+  ): boolean {
     if (!isRunningPhase(this.phase)) return false;
-    this.terminate(phase, reasonCode, message);
+    this.terminate(phase, reasonCode, message, resumable);
     return true;
   }
 
-  private terminate(phase: 'completed' | 'aborted' | 'error', reasonCode: AbortReasonCode | undefined, message: string): void {
+  private abortWithRecovery(reasonCode: AbortReasonCode, message: string): boolean {
+    return this.abortSession(reasonCode, message, 'aborted', true);
+  }
+
+  private captureResumeSnapshot(): ResumeSnapshot | null {
+    if (!this.plan || !this.lockedTarget || !this.adapter || !this.expected) return null;
+    return {
+      plan: this.plan,
+      ops: this.ops,
+      planOpCount: this.planOpCount,
+      currentOpIndex: this.currentOpIndex,
+      lockedTarget: this.lockedTarget,
+      adapter: this.adapter,
+      expected: this.expected,
+      targetLabel: this.targetLabel,
+      metrics: { ...this.metrics },
+      elapsedAccumMs: this.elapsedAccumMs,
+      speedFactor: this.speedFactor,
+    };
+  }
+
+  private terminate(
+    phase: 'completed' | 'aborted' | 'error',
+    reasonCode: AbortReasonCode | undefined,
+    message: string,
+    resumable = false,
+  ): void {
     // Invalidate any in-flight countdown/loop/trailing emit first.
     this.generation += 1;
     this.clearTimers();
@@ -594,13 +738,20 @@ export class ContentController {
     this.cleanupSafetyListeners();
     this.applying = false;
 
+    // Retain the exact target + expected state only for guard-originated
+    // aborts; everything else (stop, external, navigation, completion, error)
+    // drops it immediately.
+    const snapshot = resumable && phase === 'aborted' ? this.captureResumeSnapshot() : null;
+    this.resumeSnapshot = snapshot;
+
     this.phase = phase;
     this.countdownRemainingMs = undefined;
     this.pausedBeforeLock = false;
     this.reasonCode = reasonCode;
     this.message = message;
 
-    // Drop plan/target references; keep only generic session metadata.
+    // Drop live plan/target references; keep only generic session metadata
+    // (and the opt-in recovery snapshot above).
     this.plan = null;
     this.ops = [];
     this.lockedTarget = null;
@@ -647,6 +798,7 @@ export class ContentController {
     this.countdownRemainingMs = undefined;
     this.countdownEndsAt = 0;
     this.pausedBeforeLock = false;
+    this.resumeSnapshot = null;
     this.targetLabel = undefined;
     this.lockedTarget = null;
     this.adapter = null;
@@ -699,6 +851,7 @@ export class ContentController {
     const state: SessionState = {
       sessionId: this.sessionId,
       phase,
+      stateSeq: ++this.stateSeq,
       planOpCount: this.planOpCount,
       currentOpIndex: this.currentOpIndex,
       lockLevel: 'exact-field',
@@ -713,6 +866,8 @@ export class ContentController {
     if (this.targetLabel !== undefined) state.targetLabel = this.targetLabel;
     if (this.message !== undefined) state.message = this.message;
     if (this.reasonCode !== undefined) state.reasonCode = this.reasonCode;
+    if (phase === 'aborted' && this.resumeSnapshot !== null) state.resumable = true;
+    if (this.isKeyboardLockActive()) state.keyboardLocked = true;
     return state;
   }
 
@@ -763,7 +918,18 @@ export class ContentController {
       speedFactor: this.speedFactor,
       message: this.message,
       reasonCode: this.reasonCode,
+      resumable: this.phase === 'aborted' && this.resumeSnapshot !== null,
+      keyboardLocked: isRunningPhase(this.phase) && this.isKeyboardLockEnabled(),
     };
+  }
+
+  /** Keyboard lock applies while running (countdown, active, paused) if the plan opted in. */
+  private isKeyboardLockEnabled(): boolean {
+    return this.plan?.timing?.lockKeyboard === true;
+  }
+
+  private isKeyboardLockActive(): boolean {
+    return isRunningPhase(this.phase) && this.isKeyboardLockEnabled();
   }
 
   private updateHud(): void {
@@ -834,7 +1000,7 @@ export class ContentController {
     }
     const target = event.target as Node | null;
     if (target && this.isWithinLockedTarget(target)) return;
-    this.abortSession('focus-change', 'Focus moved away from the locked field.');
+    this.abortWithRecovery('focus-change', 'Focus moved away from the locked field.');
   };
 
   private onFocusOut = (event: FocusEvent): void => {
@@ -851,7 +1017,7 @@ export class ContentController {
     // Window blur (e.g. clicking the side panel) keeps activeElement on the
     // locked field: that is not a DOM focus change and must not abort.
     if (document.activeElement === this.lockedTarget) return;
-    this.abortSession('focus-change', 'Focus moved away from the locked field.');
+    this.abortWithRecovery('focus-change', 'Focus moved away from the locked field.');
   };
 
   private onSelectionChange = (): void => {
@@ -865,11 +1031,11 @@ export class ContentController {
       return;
     }
     if (document.activeElement !== target) {
-      this.abortSession('focus-change', 'Focus moved away from the locked field.');
+      this.abortWithRecovery('focus-change', 'Focus moved away from the locked field.');
       return;
     }
     const failure = adapter.verify(expected);
-    if (failure) this.abortSession(failure.reasonCode, failure.message);
+    if (failure) this.abortWithRecovery(failure.reasonCode, failure.message);
   };
 
   private onInput = (event: Event): void => {
@@ -877,15 +1043,26 @@ export class ContentController {
     if (this.hud.containsEvent(event)) return;
     const target = event.target as Node | null;
     if (!target || !this.isWithinLockedTarget(target)) return;
-    this.abortSession('input-detected', 'Unexpected input detected in the locked field.');
+    this.abortWithRecovery('input-detected', 'Unexpected input detected in the locked field.');
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
-    if (!this.isLockedPhase()) return;
+    if (!isRunningPhase(this.phase)) return;
     if (event.isTrusted !== true) return; // synthetic key events are not physical input
     if (this.hud.containsEvent(event)) return; // allow keyboard use of HUD buttons
+    if (isExtensionCommandCombo(event)) return; // Alt+Shift+P / Alt+Shift+X stay available
+    if (this.isKeyboardLockActive()) {
+      // Keyboard-lock mode: swallow physical keys before the page or field see
+      // them. Pure modifiers pass so extension shortcuts still form.
+      if (isModifierKey(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+      return;
+    }
+    if (!this.isLockedPhase()) return;
     if (!isAbortingKeydown(event)) return;
-    this.abortSession('input-detected', 'Keyboard input detected');
+    this.abortWithRecovery('input-detected', 'Keyboard input detected');
   };
 
   private onVisibilityChange = (): void => {

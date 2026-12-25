@@ -98,13 +98,13 @@ export function replayOps(ops: PlanOp[]): string {
   return text;
 }
 
-export function makePlan(ops: PlanOp[], text?: string): Plan {
+export function makePlan(ops: PlanOp[], text?: string, timing?: Partial<Plan['timing']>): Plan {
   return {
     engineVersion: 'test',
     algorithmVersion: 'test',
     text: text ?? replayOps(ops),
     seed: 1,
-    timing: {} as Plan['timing'],
+    timing: (timing ?? {}) as Plan['timing'],
     ops,
     events: [],
     disabledEventIds: [],
@@ -116,11 +116,16 @@ export function makePlan(ops: PlanOp[], text?: string): Plan {
 
 export function armMessage(
   ops: PlanOp[],
-  options: { countdownMs?: number; sessionId?: string; text?: string } = {},
+  options: {
+    countdownMs?: number;
+    sessionId?: string;
+    text?: string;
+    timing?: Partial<Plan['timing']>;
+  } = {},
 ): ArmMessage {
   return {
     type: 'TG_ARM',
-    plan: makePlan(ops, options.text),
+    plan: makePlan(ops, options.text, options.timing),
     countdownMs: options.countdownMs ?? 1000,
     sessionId: options.sessionId ?? 'sess-1',
   };
@@ -227,23 +232,39 @@ export function trustedKeydown(init: KeyboardEventInit & { trusted?: boolean } =
   return event;
 }
 
-/** Dispatches a keydown so listeners observe `isTrusted === true` in jsdom. */
-export function dispatchKeydown(
+/**
+ * Dispatches a keydown so listeners observe `isTrusted === true` in jsdom and
+ * returns the event so tests can inspect defaultPrevented / propagation.
+ */
+export function dispatchKeydownEvent(
   target: EventTarget,
   init: KeyboardEventInit & { trusted?: boolean } = {},
-): boolean {
+): KeyboardEvent {
   const event = trustedKeydown(init);
-  if (init.trusted === false) return target.dispatchEvent(event);
+  if (init.trusted === false) {
+    target.dispatchEvent(event);
+    return event;
+  }
   const targetSym = implSymbol(target);
   const eventSym = implSymbol(event);
   if (targetSym && eventSym) {
     const targetImpl = (target as unknown as Record<symbol, { _dispatch?: (ev: unknown) => boolean }>)[targetSym];
     const eventImpl = (event as unknown as Record<symbol, unknown>)[eventSym];
     if (targetImpl && typeof targetImpl._dispatch === 'function') {
-      return targetImpl._dispatch(eventImpl);
+      targetImpl._dispatch(eventImpl);
+      return event;
     }
   }
-  return target.dispatchEvent(event);
+  target.dispatchEvent(event);
+  return event;
+}
+
+/** Dispatches a keydown so listeners observe `isTrusted === true` in jsdom. */
+export function dispatchKeydown(
+  target: EventTarget,
+  init: KeyboardEventInit & { trusted?: boolean } = {},
+): boolean {
+  return !dispatchKeydownEvent(target, init).defaultPrevented;
 }
 
 export function setDocumentVisibility(state: 'visible' | 'hidden'): void {

@@ -67,6 +67,43 @@ describe('side panel session status copy', () => {
     expect(buildSessionStatus({ ...base, phase: 'idle' })).not.toContain('Arm');
   });
 
+  it('offers Continue after a resumable safety-guard abort but not after a normal stop', () => {
+    const resumable = buildSessionStatus({
+      ...base,
+      phase: 'aborted',
+      sessionState: state({
+        phase: 'aborted',
+        reasonCode: 'focus-change',
+        message: 'Focus moved away from the locked field.',
+        resumable: true,
+        currentOpIndex: 4,
+      }),
+    });
+    expect(resumable).toContain('Continue');
+    expect(resumable).toContain('re-check');
+    expect(resumable).toContain('focus moved away');
+
+    const plain = buildSessionStatus({
+      ...base,
+      phase: 'aborted',
+      sessionState: state({
+        phase: 'aborted',
+        reasonCode: 'focus-change',
+        message: 'Focus moved away from the locked field.',
+        currentOpIndex: 4,
+      }),
+    });
+    expect(plain).not.toContain('Continue');
+    expect(plain).toContain('Target field released.');
+
+    const stopped = buildSessionStatus({
+      ...base,
+      phase: 'aborted',
+      sessionState: state({ phase: 'aborted', reasonCode: 'user', message: 'Stopped by user.' }),
+    });
+    expect(stopped).toBe('Stopped by user. Target field released.');
+  });
+
   it('derives progress from session state and clamps it to the plan bounds', () => {
     expect(computeProgress('idle', null, null)).toEqual({ current: 0, total: 0, percent: 0 });
     expect(computeProgress('completed', null, state({ planOpCount: 10, currentOpIndex: 2 }))).toEqual({

@@ -102,6 +102,17 @@ export function buildSessionStatus(input: StatusTextInput): string {
   if (phase === 'aborted') {
     const released = 'Target field released.';
     const reasonCode = state?.reasonCode;
+    // A safety-guard abort keeps a recovery snapshot until the user explicitly
+    // chooses Continue; make that option obvious instead of sounding final.
+    if (state?.resumable === true && reasonCode !== 'user' && reasonCode !== 'external') {
+      const detail =
+        reasonCode && reasonCode !== 'error'
+          ? `Stopped — ${describeReason(reasonCode)}.`
+          : stateMessage
+            ? `Stopped — ${stateMessage.replace(/[.\s]+$/, '').replace(/^stopped\s*[:—-]?\s*/i, '').toLowerCase()}.`
+            : 'Session stopped.';
+      return `${detail} Field released. Click Continue to re-check the same field and finish.`;
+    }
     if (reasonCode === 'user') return `Stopped by user. ${released}`;
     if (reasonCode === 'external') {
       // applyExternalAbort() stores a ready-made message with the concrete

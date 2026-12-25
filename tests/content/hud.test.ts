@@ -20,12 +20,14 @@ function makeHud(): {
   onTogglePause: ReturnType<typeof vi.fn>;
   onStop: ReturnType<typeof vi.fn>;
   onDismiss: ReturnType<typeof vi.fn>;
+  onResume: ReturnType<typeof vi.fn>;
 } {
   const onTogglePause = vi.fn();
   const onStop = vi.fn();
   const onDismiss = vi.fn();
-  const hud = new Hud({ onTogglePause, onStop, onDismiss });
-  return { hud, onTogglePause, onStop, onDismiss };
+  const onResume = vi.fn();
+  const hud = new Hud({ onTogglePause, onStop, onDismiss, onResume });
+  return { hud, onTogglePause, onStop, onDismiss, onResume };
 }
 
 function shadowQuery(hud: Hud, testId: string): HTMLElement {
@@ -76,7 +78,17 @@ describe('status/detail formatting', () => {
     expect(hudDetailText(view({ phase: 'paused', countdownRemainingMs: 1500 }))).toMatch(/Continue/i);
     expect(hudDetailText(view({ phase: 'paused', targetLabel: label }))).toMatch(/Continue/i);
     expect(hudDetailText(view({ phase: 'aborted', reasonCode: 'focus-change' }))).toContain('focus-change');
+    expect(hudDetailText(view({ phase: 'aborted', reasonCode: 'focus-change' }))).not.toMatch(/Continue/);
+    expect(
+      hudDetailText(view({ phase: 'aborted', reasonCode: 'focus-change', resumable: true })),
+    ).toMatch(/Continue/i);
     expect(hudDetailText(view({ phase: 'error', reasonCode: 'unsupported-target' }))).toContain('unsupported-target');
+    expect(
+      hudDetailText(view({ phase: 'active', targetLabel: label, keyboardLocked: true })),
+    ).toMatch(/keyboard input is blocked/i);
+    expect(
+      hudDetailText(view({ phase: 'active', targetLabel: label, keyboardLocked: false })),
+    ).not.toMatch(/keyboard input is blocked/i);
   });
 });
 
@@ -98,13 +110,15 @@ describe('Hud shadow DOM', () => {
     // The host itself must never be focusable.
     expect(host.hasAttribute('tabindex')).toBe(false);
 
-    for (const testId of ['hud-status', 'hud-pause', 'hud-stop', 'hud-dismiss', 'hud-progress', 'hud']) {
+    for (const testId of ['hud-status', 'hud-pause', 'hud-resume', 'hud-stop', 'hud-dismiss', 'hud-progress', 'hud']) {
       expect(shadowQuery(hud, testId), testId).toBeTruthy();
     }
+    expect((shadowQuery(hud, 'hud-resume') as HTMLButtonElement).hidden).toBe(true);
+    expect(shadowQuery(hud, 'hud-resume').textContent).toBe('Continue');
     const status = shadowQuery(hud, 'hud-status');
     expect(status.getAttribute('aria-live')).toBe('polite');
     expect(status.getAttribute('role')).toBe('status');
-    for (const id of ['hud-pause', 'hud-stop', 'hud-dismiss']) {
+    for (const id of ['hud-pause', 'hud-resume', 'hud-stop', 'hud-dismiss']) {
       const btn = shadowQuery(hud, id) as HTMLButtonElement;
       expect(btn.tagName).toBe('BUTTON');
       expect(btn.type).toBe('button');
@@ -305,5 +319,67 @@ describe('Hud shadow DOM', () => {
     hud.ensureMounted();
     const host = document.getElementById(HUD_HOST_ID);
     expect(host?.parentElement).toBe(document.documentElement);
+  });
+
+  it('shows Continue only for a resumable safety-guard abort and wires it to onResume', () => {
+    const { hud, onResume, onTogglePause } = makeHud();
+    const resumeBtn = () => shadowQuery(hud, 'hud-resume') as HTMLButtonElement;
+    const pauseBtn = () => shadowQuery(hud, 'hud-pause') as HTMLButtonElement;
+    const dismissBtn = () => shadowQuery(hud, 'hud-dismiss') as HTMLButtonElement;
+
+    hud.update(view({ phase: 'active', targetLabel: 'textarea', currentOpIndex: 2 }));
+    expect(resumeBtn().hidden).toBe(true);
+    expect(pauseBtn().disabled).toBe(false);
+    expect(shadowQuery(hud, 'hud').getAttribute('data-keyboard-lock')).toBe('off');
+
+    hud.update(
+      view({
+        phase: 'aborted',
+        targetLabel: 'textarea',
+        currentOpIndex: 2,
+        message: 'Focus moved away from the locked field.',
+        reasonCode: 'focus-change',
+        resumable: true,
+        keyboardLocked: false,
+      }),
+    );
+    expect(resumeBtn().hidden).toBe(false);
+    expect(resumeBtn().disabled).toBe(false);
+    expect(resumeBtn().textContent).toBe('Continue');
+    expect(pauseBtn().disabled).toBe(true);
+    expect(dismissBtn().hidden).toBe(false);
+    expect(shadowQuery(hud, 'hud').getAttribute('data-reason-code')).toBe('focus-change');
+
+    const md = new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true });
+    resumeBtn().dispatchEvent(md);
+    expect(md.defaultPrevented).toBe(true);
+    resumeBtn().click();
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onTogglePause).not.toHaveBeenCalled();
+
+    // A plain (non-resumable) abort hides Continue again.
+    hud.update(
+      view({
+        phase: 'aborted',
+        targetLabel: 'textarea',
+        currentOpIndex: 2,
+        message: 'Stopped by user.',
+        reasonCode: 'user',
+      }),
+    );
+    expect(resumeBtn().hidden).toBe(true);
+    expect(resumeBtn().disabled).toBe(true);
+  });
+
+  it('marks keyboard-lock state on the panel and announces it in the status text', () => {
+    const { hud } = makeHud();
+    hud.update(view({ phase: 'active', targetLabel: 'input[type=text]', currentOpIndex: 1, keyboardLocked: true }));
+    expect(shadowQuery(hud, 'hud').getAttribute('data-keyboard-lock')).toBe('on');
+    expect(shadowQuery(hud, 'hud-detail').textContent).toMatch(/Keyboard input is blocked/i);
+    expect(shadowQuery(hud, 'hud-status').textContent).toBe('Typing input[type=text] · 1/10');
+    hud.update(view({ phase: 'paused', targetLabel: 'input[type=text]', currentOpIndex: 1, keyboardLocked: true }));
+    expect(shadowQuery(hud, 'hud').getAttribute('data-keyboard-lock')).toBe('on');
+    hud.update(view({ phase: 'aborted', targetLabel: 'input[type=text]', currentOpIndex: 1, keyboardLocked: false }));
+    expect(shadowQuery(hud, 'hud').getAttribute('data-keyboard-lock')).toBe('off');
   });
 });

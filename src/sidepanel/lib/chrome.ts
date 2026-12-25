@@ -185,6 +185,11 @@ export function readStateMessage(message: unknown): SessionState | null {
   if (raw.lockLevel === 'exact-field') state.lockLevel = 'exact-field';
   if (typeof raw.message === 'string' && raw.message.trim() !== '') state.message = raw.message;
   if (typeof raw.reasonCode === 'string') state.reasonCode = raw.reasonCode as AbortReasonCode;
+  if (raw.resumable === true) state.resumable = true;
+  if (raw.keyboardLocked === true) state.keyboardLocked = true;
+  if (typeof raw.stateSeq === 'number' && Number.isFinite(raw.stateSeq) && raw.stateSeq > 0) {
+    state.stateSeq = Math.floor(raw.stateSeq);
+  }
   const metrics = asRecord(raw.metrics);
   if (metrics) {
     state.metrics = {

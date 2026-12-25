@@ -9,108 +9,125 @@ export interface HudView {
   speedFactor: number;
   message?: string;
   reasonCode?: AbortReasonCode;
+  /** True after a safety-guard abort that can be re-verified and continued. */
+  resumable?: boolean;
+  /** True while physical keyboard input is blocked during the live session. */
+  keyboardLocked?: boolean;
 }
 
 export interface HudCallbacks {
   onTogglePause(): void;
   onStop(): void;
   onDismiss(): void;
+  /** Explicit Continue after a safety-guard abort; never called automatically. */
+  onResume?(): void;
 }
 
 export const HUD_HOST_ID = 'typegait-hud-host';
 
+/**
+ * Compact warm-neutral progress box. Deliberately tiny: status, a thin
+ * progress line, one short detail line and the few controls the session needs.
+ */
 const HUD_CSS = `
 :host { all: initial; }
 .tg-hud {
   pointer-events: auto;
   box-sizing: border-box;
-  width: 296px;
+  width: 252px;
   max-width: calc(100vw - 24px);
-  padding: 12px 13px 11px;
-  border-radius: 14px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: #0f172a;
-  color: #f8fafc;
-  font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  box-shadow: 0 18px 40px rgba(2, 6, 23, 0.42), 0 2px 6px rgba(2, 6, 23, 0.28);
+  padding: 9px 10px 9px;
+  border-radius: 12px;
+  border: 1px solid rgba(74, 60, 46, 0.16);
+  background: #fffdf9;
+  color: #2b2622;
+  font: 12px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  box-shadow: 0 10px 28px rgba(62, 48, 34, 0.16), 0 1px 3px rgba(62, 48, 34, 0.10);
   text-align: left;
   user-select: none;
   -webkit-user-select: none;
 }
-.tg-row { display: flex; align-items: flex-start; gap: 8px; }
+.tg-row { display: flex; align-items: flex-start; gap: 7px; }
 .tg-dot {
   flex: 0 0 auto;
-  width: 8px; height: 8px; margin-top: 5px;
+  width: 7px; height: 7px; margin-top: 4px;
   border-radius: 50%;
-  background: #fbbf24;
-  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16);
+  background: #c1872a;
+  box-shadow: 0 0 0 2.5px rgba(193, 135, 42, 0.15);
 }
-.tg-hud[data-phase="active"] .tg-dot,
-.tg-hud[data-phase="completed"] .tg-dot { background: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.16); }
-.tg-hud[data-phase="paused"] .tg-dot { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18); }
+.tg-hud[data-phase="active"] .tg-dot { background: #3f6f54; box-shadow: 0 0 0 2.5px rgba(63, 111, 84, 0.15); }
+.tg-hud[data-phase="completed"] .tg-dot { background: #3f6f54; box-shadow: 0 0 0 2.5px rgba(63, 111, 84, 0.15); }
+.tg-hud[data-phase="paused"] .tg-dot { background: #c1872a; box-shadow: 0 0 0 2.5px rgba(193, 135, 42, 0.16); }
 .tg-hud[data-phase="aborted"] .tg-dot,
-.tg-hud[data-phase="error"] .tg-dot { background: #f87171; box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18); }
+.tg-hud[data-phase="error"] .tg-dot { background: #b5453a; box-shadow: 0 0 0 2.5px rgba(181, 69, 58, 0.15); }
+.tg-hud[data-keyboard-lock="on"] .tg-status::after {
+  content: " · keys locked";
+  font-weight: 500;
+  color: #8a7c6d;
+}
 .tg-status {
   flex: 1 1 auto;
   min-width: 0;
-  font-weight: 650;
-  font-size: 13px;
+  font-weight: 600;
+  font-size: 12px;
   letter-spacing: -0.005em;
-  color: #f8fafc;
+  color: #2b2622;
   overflow-wrap: anywhere;
 }
 .tg-progress {
-  height: 4px; margin: 9px 0 6px;
+  height: 3px; margin: 7px 0 5px;
   border-radius: 999px;
-  background: rgba(248, 250, 252, 0.12);
+  background: rgba(43, 38, 34, 0.10);
   overflow: hidden;
 }
 .tg-progress-fill {
   height: 100%; width: 0%;
   border-radius: inherit;
-  background: #2dd4bf;
+  background: #bc4f2b;
   transition: width 80ms linear;
 }
-.tg-hud[data-phase="paused"] .tg-progress-fill { background: #fbbf24; }
+.tg-hud[data-phase="paused"] .tg-progress-fill { background: #c1872a; }
+.tg-hud[data-phase="completed"] .tg-progress-fill { background: #3f6f54; }
 .tg-hud[data-phase="aborted"] .tg-progress-fill,
-.tg-hud[data-phase="error"] .tg-progress-fill { background: #f87171; }
+.tg-hud[data-phase="error"] .tg-progress-fill { background: #b5453a; }
 .tg-detail {
-  margin-top: 2px;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: #94a3b8;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #7d7063;
   overflow-wrap: anywhere;
 }
 .tg-actions {
-  display: flex; align-items: center; gap: 6px;
-  margin-top: 10px;
+  display: flex; align-items: center; gap: 5px;
+  margin-top: 7px;
 }
 .tg-btn {
   appearance: none;
   font: inherit;
-  font-size: 12px;
-  font-weight: 650;
+  font-size: 11.5px;
+  font-weight: 600;
   line-height: 1.2;
-  min-height: 30px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(248, 250, 252, 0.16);
-  background: rgba(248, 250, 252, 0.08);
-  color: #f8fafc;
+  min-height: 26px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(74, 60, 46, 0.18);
+  background: #f7f1e8;
+  color: #2b2622;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 110ms ease, border-color 110ms ease;
 }
-.tg-btn:hover:not(:disabled) { background: rgba(248, 250, 252, 0.15); }
-.tg-btn:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
-.tg-btn:disabled { opacity: 0.4; cursor: default; }
-.tg-hud[data-phase="paused"] .tg-pause {
-  background: #2dd4bf;
+.tg-btn:hover:not(:disabled) { background: #efe6da; }
+.tg-btn:focus-visible { outline: 2px solid #bc4f2b; outline-offset: 2px; }
+.tg-btn:disabled { opacity: 0.38; cursor: default; }
+.tg-hud[data-phase="paused"] .tg-pause,
+.tg-btn.tg-resume {
+  background: #bc4f2b;
   border-color: transparent;
-  color: #042f2e;
+  color: #fffaf4;
 }
-.tg-hud[data-phase="paused"] .tg-pause:hover:not(:disabled) { background: #5eead4; }
-.tg-btn.tg-stop { color: #fca5a5; border-color: rgba(248, 113, 113, 0.32); background: rgba(248, 113, 113, 0.08); }
-.tg-btn.tg-stop:hover:not(:disabled) { background: rgba(248, 113, 113, 0.16); }
+.tg-hud[data-phase="paused"] .tg-pause:hover:not(:disabled),
+.tg-btn.tg-resume:hover:not(:disabled) { background: #a74423; }
+.tg-btn.tg-stop { color: #9c3c31; border-color: rgba(181, 69, 58, 0.28); background: rgba(181, 69, 58, 0.06); }
+.tg-btn.tg-stop:hover:not(:disabled) { background: rgba(181, 69, 58, 0.13); }
 .tg-btn.tg-dismiss { margin-left: auto; }
 [hidden] { display: none !important; }
 `;
@@ -153,7 +170,9 @@ export function hudDetailText(view: HudView): string {
     case 'countdown':
       return 'Click the field you want to type into.';
     case 'active':
-      return 'Locked to this field. Any key press, focus change, or caret move stops the session.';
+      return view.keyboardLocked
+        ? 'Locked to this field. Keyboard input is blocked while typing; Stop ends the session.'
+        : 'Locked to this field. Any key press, focus change, or caret move stops the session.';
     case 'paused':
       return view.targetLabel
         ? 'Paused. Click Continue to resume typing, or Stop to end the session.'
@@ -161,7 +180,9 @@ export function hudDetailText(view: HudView): string {
     case 'completed':
       return 'Session complete. Dismiss to hide.';
     case 'aborted':
-      return `Reason: ${view.reasonCode ?? 'user'}. Dismiss to hide.`;
+      return view.resumable
+        ? `Reason: ${view.reasonCode ?? 'user'}. Click Continue to re-check the field and finish, or Dismiss.`
+        : `Reason: ${view.reasonCode ?? 'user'}. Dismiss to hide.`;
     case 'error':
       return `Reason: ${view.reasonCode ?? 'error'}. Dismiss to hide.`;
     default:
@@ -182,6 +203,7 @@ export class Hud {
   private statusEl: HTMLElement | null = null;
   private detailEl: HTMLElement | null = null;
   private pauseBtn: HTMLButtonElement | null = null;
+  private resumeBtn: HTMLButtonElement | null = null;
   private stopBtn: HTMLButtonElement | null = null;
   private dismissBtn: HTMLButtonElement | null = null;
   private progressEl: HTMLElement | null = null;
@@ -288,6 +310,13 @@ export class Hud {
     pause.setAttribute('data-testid', 'hud-pause');
     pause.setAttribute('aria-pressed', 'false');
     pause.textContent = 'Pause';
+    const resume = doc.createElement('button');
+    resume.type = 'button';
+    resume.className = 'tg-btn tg-resume';
+    resume.setAttribute('data-testid', 'hud-resume');
+    resume.textContent = 'Continue';
+    resume.title = 'Re-check the locked field and continue';
+    resume.hidden = true;
     const stop = doc.createElement('button');
     stop.type = 'button';
     stop.className = 'tg-btn tg-stop';
@@ -299,10 +328,10 @@ export class Hud {
     dismiss.setAttribute('data-testid', 'hud-dismiss');
     dismiss.textContent = 'Dismiss';
     dismiss.hidden = true;
-    actions.append(pause, stop, dismiss);
+    actions.append(pause, resume, stop, dismiss);
 
     // Mousedown must never move DOM focus off the locked field.
-    for (const btn of [pause, stop, dismiss]) {
+    for (const btn of [pause, resume, stop, dismiss]) {
       btn.addEventListener('mousedown', (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -312,6 +341,11 @@ export class Hud {
       event.preventDefault();
       event.stopPropagation();
       this.callbacks.onTogglePause();
+    });
+    resume.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.callbacks.onResume?.();
     });
     stop.addEventListener('click', (event) => {
       event.preventDefault();
@@ -334,6 +368,7 @@ export class Hud {
     this.statusEl = status;
     this.detailEl = detail;
     this.pauseBtn = pause;
+    this.resumeBtn = resume;
     this.stopBtn = stop;
     this.dismissBtn = dismiss;
     this.progressEl = progress;
@@ -349,8 +384,10 @@ export class Hud {
     const terminal = isTerminal(view.phase);
     const canPause =
       view.phase === 'countdown' || view.phase === 'active' || view.phase === 'paused';
+    const resumable = view.phase === 'aborted' && view.resumable === true;
 
     this.panel.setAttribute('data-phase', view.phase);
+    this.panel.setAttribute('data-keyboard-lock', view.keyboardLocked ? 'on' : 'off');
     if (view.reasonCode) this.panel.setAttribute('data-reason-code', view.reasonCode);
     else this.panel.removeAttribute('data-reason-code');
 
@@ -368,6 +405,11 @@ export class Hud {
         'title',
         view.phase === 'paused' ? 'Continue the session' : 'Pause the session',
       );
+    }
+    if (this.resumeBtn) {
+      this.resumeBtn.hidden = !resumable;
+      this.resumeBtn.disabled = !resumable;
+      this.resumeBtn.textContent = 'Continue';
     }
     if (this.stopBtn) {
       this.stopBtn.disabled = terminal || view.phase === 'idle';
@@ -388,6 +430,7 @@ export class Hud {
     this.statusEl = null;
     this.detailEl = null;
     this.pauseBtn = null;
+    this.resumeBtn = null;
     this.stopBtn = null;
     this.dismissBtn = null;
     this.progressEl = null;

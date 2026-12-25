@@ -28,6 +28,7 @@ interface RhythmCardProps {
   onProfileChange: (id: ProfileId) => void;
   onDraftField: (key: TimingDraftFieldKey, value: string) => void;
   onModeChange: (mode: TimingMode) => void;
+  onLockKeyboardChange: (locked: boolean) => void;
   onResetTiming: () => void;
 }
 
@@ -90,14 +91,13 @@ function sliderToWpm(position: number): number {
   return clamp(rounded, WPM_MIN, WPM_MAX);
 }
 
-function profileDescription(profileId: ProfileId): string {
-  if (profileId === 'custom') {
-    return 'Custom settings — pick a preset to start from a known pace.';
-  }
+function profileTitle(profileId: ProfileId): string {
+  if (profileId === 'custom') return 'Custom timing';
   const preset = PROFILE_PRESETS.find((candidate) => candidate.id === profileId);
-  return preset ? preset.description : DEFAULT_TIMING.mode === 'duration' ? 'Custom timing.' : 'Preset timing.';
+  return preset ? `${preset.label} — ${preset.description}` : DEFAULT_TIMING.mode === 'duration' ? 'Custom timing' : 'Preset timing';
 }
 
+/** Paste → pace → Start. Everything advanced lives in quiet disclosures. */
 export function RhythmCard({
   draft,
   parsed,
@@ -107,6 +107,7 @@ export function RhythmCard({
   onProfileChange,
   onDraftField,
   onModeChange,
+  onLockKeyboardChange,
   onResetTiming,
 }: RhythmCardProps) {
   const { fieldErrors } = parsed;
@@ -128,12 +129,15 @@ export function RhythmCard({
     }
   }
   const durationError = fieldErrors.targetDuration;
+  const lockedHint = draft.lockKeyboard
+    ? 'Keys ignored while starting or typing · Alt+Shift+X stops'
+    : 'Any key press stops the session';
 
   return (
     <section class="panel pace-panel" aria-labelledby="pace-heading">
       <header class="panel__head">
         <h2 class="panel__title" id="pace-heading">
-          Typing pace
+          Pace
         </h2>
         <button
           type="button"
@@ -153,7 +157,7 @@ export function RhythmCard({
           <label class="field__label" for="profile-select">
             Preset
           </label>
-          <div class="select-wrap">
+          <div class="select-wrap" title={profileTitle(profileId)}>
             <select
               id="profile-select"
               class="select"
@@ -175,7 +179,7 @@ export function RhythmCard({
 
         <div class="field field--mode">
           <span class="field__label" id="mode-label">
-            Target by
+            Target
           </span>
           <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
             <button
@@ -203,7 +207,6 @@ export function RhythmCard({
           </div>
         </div>
       </div>
-      <p class="pace-note">{profileDescription(profileId)}</p>
 
       {draft.mode === 'wpm' ? (
         <div class="speed-field">
@@ -255,8 +258,8 @@ export function RhythmCard({
               {fieldErrors.targetWpm}
             </p>
           )}
-          <p class="field__hint" id="wpm-help">
-            Scales unpinned keystrokes; slips, rewinds and pauses add time on top.
+          <p class="sr-only" id="wpm-help">
+            Random human-paced delays; slips, rewinds and pauses add time on top.
           </p>
         </div>
       ) : (
@@ -293,74 +296,97 @@ export function RhythmCard({
         </div>
       )}
 
-      <div class="knob-grid">
-        <KnobRow
-          id="countdown-input"
-          testId="countdown-input"
-          label="Countdown"
-          sub="seconds before lock · 0–15"
-          value={draft.countdownSec}
-          onValue={(value) => onDraftField('countdownSec', value)}
-          min={COUNTDOWN_MIN_SEC}
-          max={COUNTDOWN_MAX_SEC}
-          step={0.5}
+      <label class="switch-row" for="lock-keyboard-input" title={lockedHint}>
+        <input
+          id="lock-keyboard-input"
+          class="checkbox"
+          type="checkbox"
+          data-testid="lock-keyboard-input"
+          checked={draft.lockKeyboard}
           disabled={locked}
-          error={fieldErrors.countdownSec}
+          onChange={(event) => onLockKeyboardChange(event.currentTarget.checked)}
         />
-        <KnobRow
-          id="mistake-rate-input"
-          testId="mistake-rate-input"
-          label="Mistake rate"
-          sub="slips / 100 chars · 0–10"
-          value={draft.mistakeRatePer100Chars}
-          onValue={(value) => onDraftField('mistakeRatePer100Chars', value)}
-          min={MISTAKE_RATE_MIN}
-          max={MISTAKE_RATE_MAX}
-          step={0.25}
-          disabled={locked}
-          error={fieldErrors.mistakeRatePer100Chars}
-        />
-        <KnobRow
-          id="rewrite-rate-input"
-          testId="rewrite-rate-input"
-          label="Rewind rate"
-          sub="rewinds / 100 words · 0–20"
-          value={draft.rewriteRatePer100Words}
-          onValue={(value) => onDraftField('rewriteRatePer100Words', value)}
-          min={REWRITE_RATE_MIN}
-          max={REWRITE_RATE_MAX}
-          step={0.25}
-          disabled={locked}
-          error={fieldErrors.rewriteRatePer100Words}
-        />
-        <KnobRow
-          id="pause-scale-input"
-          testId="pause-scale-input"
-          label="Pause scale"
-          sub="pause length · 0.25–2×"
-          value={draft.pauseScale}
-          onValue={(value) => onDraftField('pauseScale', value)}
-          min={PAUSE_SCALE_MIN}
-          max={PAUSE_SCALE_MAX}
-          step={0.05}
-          disabled={locked}
-          error={fieldErrors.pauseScale}
-          readout={pauseReadout}
-          readoutTestId="pause-scale-readout"
-        />
-      </div>
+        <span class="switch-row__text">
+          <span class="switch-row__label">Block keys while running</span>
+          <span class="switch-row__hint">{lockedHint}</span>
+        </span>
+      </label>
 
-      <details class="details advanced" data-testid="advanced-section">
-        <summary class="details__summary">
-          <span class="details__heading">
-            <span class="details__title">Advanced timing</span>
-            <span class="details__meta">delay bounds, pauses, variation</span>
+      <details class="more" data-testid="tuning-section">
+        <summary class="more__summary">
+          <span class="more__title">Randomness &amp; pauses</span>
+          <span class="more__meta">
+            {draft.countdownSec}s wait · {draft.mistakeRatePer100Chars} slips · {draft.rewriteRatePer100Words} rewinds
           </span>
-          <ChevronIcon class="icon icon--xs details__chevron" />
+          <ChevronIcon class="icon icon--xs more__chevron" />
         </summary>
-        <div class="details__body advanced__body">
+        <div class="more__body knob-grid">
+          <KnobRow
+            id="countdown-input"
+            testId="countdown-input"
+            label="Countdown"
+            sub="seconds before lock · 0–15"
+            value={draft.countdownSec}
+            onValue={(value) => onDraftField('countdownSec', value)}
+            min={COUNTDOWN_MIN_SEC}
+            max={COUNTDOWN_MAX_SEC}
+            step={0.5}
+            disabled={locked}
+            error={fieldErrors.countdownSec}
+          />
+          <KnobRow
+            id="mistake-rate-input"
+            testId="mistake-rate-input"
+            label="Mistake rate"
+            sub="slips / 100 chars · 0–10"
+            value={draft.mistakeRatePer100Chars}
+            onValue={(value) => onDraftField('mistakeRatePer100Chars', value)}
+            min={MISTAKE_RATE_MIN}
+            max={MISTAKE_RATE_MAX}
+            step={0.25}
+            disabled={locked}
+            error={fieldErrors.mistakeRatePer100Chars}
+          />
+          <KnobRow
+            id="rewrite-rate-input"
+            testId="rewrite-rate-input"
+            label="Rewind rate"
+            sub="rewinds / 100 words · 0–20"
+            value={draft.rewriteRatePer100Words}
+            onValue={(value) => onDraftField('rewriteRatePer100Words', value)}
+            min={REWRITE_RATE_MIN}
+            max={REWRITE_RATE_MAX}
+            step={0.25}
+            disabled={locked}
+            error={fieldErrors.rewriteRatePer100Words}
+          />
+          <KnobRow
+            id="pause-scale-input"
+            testId="pause-scale-input"
+            label="Pause scale"
+            sub="pause length · 0.25–2×"
+            value={draft.pauseScale}
+            onValue={(value) => onDraftField('pauseScale', value)}
+            min={PAUSE_SCALE_MIN}
+            max={PAUSE_SCALE_MAX}
+            step={0.05}
+            disabled={locked}
+            error={fieldErrors.pauseScale}
+            readout={pauseReadout}
+            readoutTestId="pause-scale-readout"
+          />
+        </div>
+      </details>
+
+      <details class="more" data-testid="advanced-section">
+        <summary class="more__summary">
+          <span class="more__title">Advanced timing</span>
+          <span class="more__meta">delays, variation</span>
+          <ChevronIcon class="icon icon--xs more__chevron" />
+        </summary>
+        <div class="more__body advanced__body">
           <p class="advanced__note">
-            Delays in milliseconds. Min cannot exceed max; editing switches the preset to Custom.
+            Delays in ms. Min can’t exceed max; editing switches the preset to Custom.
           </p>
           <div class="adv-ranges">
             {ADVANCED_RANGES.map((cfg) => {

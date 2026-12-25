@@ -83,11 +83,13 @@ export function App() {
     arming,
     stopping,
     pauseBusy,
+    resumeBusy,
     liveSpeed,
     countdownRemainingMs,
     start: startSession,
     stop: stopSession,
     togglePause,
+    resume: resumeSession,
     updateLiveSpeed,
   } = useSession();
 
@@ -235,6 +237,11 @@ export function App() {
     setProfileId('custom');
   }, []);
 
+  const handleLockKeyboardChange = useCallback((enabled: boolean) => {
+    setTimingDraft((prev) => (prev.lockKeyboard === enabled ? prev : { ...prev, lockKeyboard: enabled }));
+    setProfileId('custom');
+  }, []);
+
   const handleModeChange = useCallback(
     (mode: TimingMode) => {
       if (timingDraft.mode === mode) return;
@@ -312,15 +319,21 @@ export function App() {
     void togglePause();
   }, [togglePause]);
 
+  const handleResume = useCallback(() => {
+    void resumeSession();
+  }, [resumeSession]);
+
   return (
-    <form class="app" noValidate onSubmit={(event) => event.preventDefault()}>
+    <form
+      class="app"
+      data-live={live ? 'true' : 'false'}
+      noValidate
+      onSubmit={(event) => event.preventDefault()}
+    >
       <header class="topbar">
         <div class="brand">
           <LogoMark class="brand__mark" />
-          <div class="brand__text">
-            <h1 class="brand__name">Typegait</h1>
-            <p class="brand__tagline">Human-paced typing, locked to one field</p>
-          </div>
+          <h1 class="brand__name">Typegait</h1>
         </div>
         <span class="local-chip" title="Nothing leaves this browser">
           <LockIcon class="icon icon--xs" />
@@ -353,6 +366,7 @@ export function App() {
           onProfileChange={handleProfileChange}
           onDraftField={handleDraftField}
           onModeChange={handleModeChange}
+          onLockKeyboardChange={handleLockKeyboardChange}
           onResetTiming={handleResetTiming}
         />
 
@@ -376,10 +390,6 @@ export function App() {
           onPinInput={handlePinInput}
           onPinReset={handlePinReset}
         />
-
-        <p class="footnote">
-          Same text, timing and seed always build the same plan. Nothing is stored or uploaded.
-        </p>
       </main>
 
       <TransportDock
@@ -394,11 +404,13 @@ export function App() {
         arming={arming}
         stopping={stopping}
         pauseBusy={pauseBusy}
+        resumeBusy={resumeBusy}
         onStart={() => {
           void handleStart();
         }}
         onStop={handleStop}
         onTogglePause={handleTogglePause}
+        onResume={handleResume}
         onLiveSpeed={updateLiveSpeed}
       />
     </form>

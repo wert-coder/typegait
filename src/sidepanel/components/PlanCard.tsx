@@ -1,6 +1,6 @@
 import type { Plan } from '../../core/types';
+import { formatInteger } from '../lib/format';
 import type { PlanSummary } from '../lib/plan';
-import { AlertIcon, CheckIcon } from './Icons';
 
 interface PlanCardProps {
   plan: Plan | null;
@@ -10,7 +10,7 @@ interface PlanCardProps {
   infeasible: string | null;
 }
 
-/** Compact preview of what the planned session will do. */
+/** One-glance plan readout: readiness, ETA, active speed, and shape of the text. */
 export function PlanCard({ plan, summary, empty, blocked, infeasible }: PlanCardProps) {
   const hasPlan = plan !== null && summary !== null;
   const feasible = hasPlan && plan.stats.feasible;
@@ -21,51 +21,31 @@ export function PlanCard({ plan, summary, empty, blocked, infeasible }: PlanCard
 
   return (
     <section
-      class={`panel plan-panel${hasPlan && !feasible ? ' is-infeasible' : ''}`}
+      class={`plan-panel${hasPlan && !feasible ? ' is-infeasible' : ''}`}
       aria-labelledby="plan-heading"
     >
-      <header class="panel__head">
-        <h2 class="panel__title" id="plan-heading">
-          Plan
-        </h2>
-        {hasPlan && (
-          <span class={`status-tag ${feasible ? 'status-tag--ok' : 'status-tag--warn'}`}>
-            {feasible ? <CheckIcon class="icon icon--xs" /> : <AlertIcon class="icon icon--xs" />}
-            <span>{feasible ? 'Ready' : 'Out of range'}</span>
-          </span>
-        )}
-      </header>
-
+      <h2 class="sr-only" id="plan-heading">
+        Plan
+      </h2>
       <div data-testid="plan-summary" class="plan-summary" aria-live="polite">
         {hasPlan && summary && plan ? (
           <>
-            <div class="plan-grid">
-              <div class="plan-stat">
-                <span class="plan-stat__value">{summary.etaText}</span>
-                <span class="plan-stat__label">
-                  ETA{summary.countdownNote ? ` · ${summary.countdownNote}` : ''}
-                </span>
-              </div>
-              <div class="plan-stat">
-                <span class="plan-stat__value">
-                  {Math.round(summary.activeWpm)}
-                  <span class="plan-stat__unit"> WPM</span>
-                </span>
-                <span class="plan-stat__label">active typing</span>
-              </div>
-              <div class="plan-stat">
-                <span class="plan-stat__value">
-                  {plan.stats.mistakes}
-                  <span class="plan-stat__unit"> / {plan.stats.rewinds}</span>
-                </span>
-                <span class="plan-stat__label">
-                  {plan.stats.mistakes === 1 ? 'mistake' : 'mistakes'} /{' '}
-                  {plan.stats.rewinds === 1 ? 'rewind' : 'rewinds'}
-                </span>
-              </div>
+            <div class="plan-line">
+              <span class={`status-tag ${feasible ? 'status-tag--ok' : 'status-tag--warn'}`}>
+                <span>{feasible ? 'Ready' : 'Out of range'}</span>
+              </span>
+              <span class="plan-line__item">
+                <strong>{summary.etaText}</strong> ETA
+              </span>
+              <span class="plan-line__item">
+                <strong>{formatInteger(Math.round(summary.activeWpm))}</strong> WPM active
+              </span>
             </div>
-            <p class="plan-summary__line">
-              {plan.stats.chars} chars · {plan.stats.words} words · {plan.stats.ops} steps
+            <p class="plan-meta">
+              {formatInteger(plan.stats.chars)} chars · {formatInteger(plan.stats.words)} words ·{' '}
+              {formatInteger(plan.stats.ops)} steps · {formatInteger(plan.stats.mistakes)}{' '}
+              {plan.stats.mistakes === 1 ? 'mistake' : 'mistakes'} / {formatInteger(plan.stats.rewinds)}{' '}
+              {plan.stats.rewinds === 1 ? 'rewind' : 'rewinds'}
             </p>
           </>
         ) : (
@@ -75,7 +55,6 @@ export function PlanCard({ plan, summary, empty, blocked, infeasible }: PlanCard
 
       {infeasible && (
         <p class="inline-warn" data-testid="infeasible-warning">
-          <AlertIcon class="icon icon--xs" />
           <span>{infeasible}</span>
         </p>
       )}

@@ -16,16 +16,18 @@ interface TransportDockProps {
   arming: boolean;
   stopping: boolean;
   pauseBusy: boolean;
+  resumeBusy: boolean;
   onStart: () => void;
   onStop: () => void;
   onTogglePause: () => void;
+  onResume: () => void;
   onLiveSpeed: (factor: number) => void;
 }
 
 /**
- * Sticky transport bar: phase, status line, progress, live speed trim and the
- * Start / Pause-Continue / Stop controls. Paused actions are always labelled
- * "Continue" here, in the HUD, and in the keyboard shortcut description.
+ * Compact transport bar. In a live session the side panel collapses to just
+ * this box (status, progress, live speed, Pause/Continue and Stop). After a
+ * safety-guard abort it offers Continue, which re-checks the field first.
  */
 export function TransportDock({
   phase,
@@ -39,9 +41,11 @@ export function TransportDock({
   arming,
   stopping,
   pauseBusy,
+  resumeBusy,
   onStart,
   onStop,
   onTogglePause,
+  onResume,
   onLiveSpeed,
 }: TransportDockProps) {
   const live = isLivePhase(phase);
@@ -58,6 +62,7 @@ export function TransportDock({
     : countdownRemainingMs;
   const showCountdown = phase === 'countdown' || pausedBeforeLock;
   const showProgress = live || phase === 'completed';
+  const resumable = phase === 'aborted' && sessionState?.resumable === true;
   const startDisabled = !canStart || arming;
   const stopDisabled = !live || stopping;
   const pauseDisabled =
@@ -74,13 +79,17 @@ export function TransportDock({
     !sessionState.targetLabel
       ? 'field locked'
       : null;
+  const keysLocked = live && sessionState?.lockLevel === 'exact-field' && sessionState.keyboardLocked === true;
 
   let pauseTitle = 'Pause typing';
   if (paused) pauseTitle = pausedBeforeLock ? 'Continue the countdown' : 'Continue typing';
   else if (phase === 'countdown') pauseTitle = 'Pause the countdown';
 
   return (
-    <footer class={`dock dock--${phase}`} aria-label="Session transport">
+    <footer
+      class={`dock dock--${phase}${live ? ' dock--live' : ''}`}
+      aria-label="Session transport"
+    >
       <div class="dock__status">
         <div class="dock__status-top">
           <span
@@ -95,6 +104,11 @@ export function TransportDock({
           {(lockedLabel || lockedHint) && (
             <span class="target-chip" title="Locked target">
               {lockedLabel ?? lockedHint}
+            </span>
+          )}
+          {keysLocked && (
+            <span class="lock-chip" title="Physical keys are blocked until Stop">
+              keys blocked
             </span>
           )}
           {showCountdown && (
@@ -127,7 +141,7 @@ export function TransportDock({
         </div>
       )}
 
-      <div class="dock__speed">
+      <div class="dock__speed" hidden={!live}>
         <label class="dock__speed-label" for="live-speed-input">
           Live speed
         </label>
@@ -161,6 +175,19 @@ export function TransportDock({
           <PlayIcon class="icon icon--sm" />
           <span>Start</span>
         </button>
+        {resumable && (
+          <button
+            type="button"
+            class="btn btn--continue dock__btn dock__btn--resume"
+            data-testid="resume-button"
+            onClick={onResume}
+            disabled={resumeBusy}
+            title="Re-check the same locked field and finish the remaining text"
+          >
+            <PlayIcon class="icon icon--sm" />
+            <span>Continue</span>
+          </button>
+        )}
         <button
           type="button"
           class={`btn dock__btn dock__btn--pause${paused ? ' btn--continue' : ' btn--secondary'}`}

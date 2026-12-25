@@ -46,6 +46,13 @@ export interface TimingConfig {
   /** Occasional long distraction pauses. */
   distractionPauseMs: RangeMs;
   distractionRatePer100Words: number;
+  /**
+   * While the session is running (countdown, active typing, or paused), block
+   * physical keydowns in the page from reaching the page or the locked field.
+   * Extension shortcuts (pause/continue, emergency stop) and HUD controls stay
+   * usable. When false, physical typing aborts the session instead.
+   */
+  lockKeyboard: boolean;
 }
 
 export interface NormalizedInput {
@@ -174,6 +181,7 @@ export type ProfileId =
   | 'fast'
   | 'turbo'
   | 'warp'
+  | 'lightspeed'
   | 'careful'
   | 'distracted'
   | 'custom';

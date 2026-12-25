@@ -1,6 +1,6 @@
 import type { TextStats } from '../../core/types';
 import { formatInteger } from '../lib/format';
-import { ClearIcon, DiceIcon } from './Icons';
+import { ChevronIcon, ClearIcon, DiceIcon } from './Icons';
 
 interface ScriptCardProps {
   value: string;
@@ -15,7 +15,7 @@ interface ScriptCardProps {
   onRerollSeed: () => void;
 }
 
-/** Step 1: the text to type, its live stats and the deterministic seed. */
+/** Step 1: paste the text to type. Seed lives in a quiet disclosure. */
 export function ScriptCard({
   value,
   stats,
@@ -33,7 +33,7 @@ export function ScriptCard({
     <section class="panel script-panel" aria-labelledby="script-heading">
       <header class="panel__head">
         <h2 class="panel__title" id="script-heading">
-          Text to type
+          Text
         </h2>
         <span class="count-badge" aria-label={`${value.length} of ${maxChars} characters`}>
           {formatInteger(value.length)} / {formatInteger(maxChars)}
@@ -83,11 +83,16 @@ export function ScriptCard({
         </button>
       </div>
 
-      <div class="seed-row">
-        <label class="seed-row__label" for="seed-input">
-          Seed
-        </label>
-        <div class="seed-row__control">
+      <details class="more" data-testid="seed-section">
+        <summary class="more__summary">
+          <span class="more__title">Seed</span>
+          <span class="more__meta">{seed.trim() === '' ? '—' : seed}</span>
+          <ChevronIcon class="icon icon--xs more__chevron" />
+        </summary>
+        <div class="more__body seed-row">
+          <label class="sr-only" for="seed-input">
+            Seed
+          </label>
           <input
             id="seed-input"
             class="input input--num input--seed"
@@ -112,11 +117,11 @@ export function ScriptCard({
           >
             <DiceIcon class="icon icon--sm" />
           </button>
+          <span class="seed-row__hint" id="seed-hint">
+            Same seed, same plan
+          </span>
         </div>
-        <span class="seed-row__hint" id="seed-hint">
-          Same seed, same plan
-        </span>
-      </div>
+      </details>
     </section>
   );
 }

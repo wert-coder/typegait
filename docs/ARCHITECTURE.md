@@ -1,18 +1,18 @@
 # Typegait Architecture
 
-**Status date:** 2026-12-24
-**Implementation status:** v0.1.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md), including the fast-pacing (10–2,000 WPM) and countdown/active Pause–Continue updates and the compact dark side panel. This document describes the architecture as implemented (core modules, content adapters/scheduler/HUD/controller, side panel UI, background worker, manifest, build and package scripts) and checked against the code. Verification coverage is summarized in section 13 and scoped in [COMPATIBILITY.md](COMPATIBILITY.md).
+**Status date:** 2026-12-25
+**Implementation status:** v0.1.0 is implemented and locally verified as recorded in [DEVLOG.md](DEVLOG.md) and [REQUESTS.md](REQUESTS.md), including fast pacing (10–10,000 WPM), the Lightspeed (6,000 WPM) preset, human-like jitter with a variance-preserving solver, keyboard-lock mode, explicit Continue after safety-guard aborts, and the compact warm-neutral side panel with live-session minimal mode. This document describes the architecture as implemented (core modules, content adapters/scheduler/HUD/controller, side panel UI, background worker, manifest, build and package scripts) and checked against the code. Verification coverage is summarized in section 13 and scoped in [COMPATIBILITY.md](COMPATIBILITY.md).
 
-Related documents: [CONTRACTS.md](CONTRACTS.md), [PLAN.md](PLAN.md), [SAFETY.md](SAFETY.md), [COMPATIBILITY.md](COMPATIBILITY.md), ADRs under [ADR/](ADR/).
+Related documents: [CONTRACTS.md](CONTRACTS.md), [PLAN.md](PLAN.md), [SAFETY.md](SAFETY.md), [COMPATIBILITY.md](COMPATIBILITY.md), [REQUESTS.md](REQUESTS.md), ADRs under [ADR/](ADR/).
 
 ## 1. Overview and design tenets
 
 Typegait is a Manifest V3 Chromium extension with four runtime pieces:
 
 1. A **pure TypeScript core** (`src/core`) that deterministically turns text, timing, seed, disabled events, and pins into a validated `Plan`.
-2. A **side panel** (`src/sidepanel`, Preact + TypeScript) that hosts the Timing Studio, generates plans, and acts as the user's control surface.
+2. A **side panel** (`src/sidepanel`, Preact + TypeScript) that hosts the compact Timing Studio, generates plans, and acts as the user's control surface.
 3. A **background service worker** (`src/background`) that opens the side panel, routes keyboard commands, and supervises registered sessions for tab and window changes.
-4. A **programmatically injected content script** (`src/content`) that renders the HUD, captures and locks one field, schedules ops, guards against hazards, applies edits through DOM adapters, and verifies every edit by read-back.
+4. A **programmatically injected content script** (`src/content`) that renders the HUD, captures and locks one field, intercepts keys under keyboard lock, schedules ops, guards against hazards, applies edits through DOM adapters, verifies every edit by read-back, and retains a recovery snapshot for explicit Continue after a safety-guard abort.
 
 Design tenets:
 
@@ -20,39 +20,40 @@ Design tenets:
 - Only the content script edits page DOM. The background worker never touches page DOM; the side panel never touches page DOM directly.
 - The plan is data. It is generated in the side panel, validated, sent in `TG_ARM`, and executed step by step by the content script.
 - The exact-field lock and verification are enforced in the content script at the point of every edit. The background supervisor is a second, asynchronous layer.
+- Aborts are hard and never automatically resumed or retried. Only an explicit user Continue on a resumable safety-guard abort may re-verify the same locked field and finish remaining ops; all other recovery requires a fresh Start / `TG_ARM`.
 - No network, no remote code, no persistence of pasted text or page content.
 
 ## 2. Module responsibilities
 
 | Path | Runtime context | Responsibilities |
 | --- | --- | --- |
-| `src/core/` | Side panel bundle and tests (pure library) | Input normalization and limits; text stats; timing validation and defaults; profile presets; deterministic event generation (mistakes, rewinds, pauses); timing solver for `wpm` and `duration` modes; pin and toggle handling; `replayPlan`; `validatePlan`; public exports frozen in `CONTRACTS.md`. No DOM, clocks, timers, `Math.random`, or Chrome APIs. |
-| `src/shared/` | All contexts | Message unions, `SessionPhase`, `AbortReasonCode`, `SessionState`, `SessionMetrics`, `PingResponse`, `SESSION_STORAGE_KEY`, `ActiveSessionRecord`. Frozen in `src/shared/messages.ts`. |
-| `src/sidepanel/` | Extension page (side panel) | Preact UI and state in a compact dark slate/teal panel. Text and seed, slow-to-fast profile presets (`careful` 36, `distracted` 42, `casual` 48, `average` 62, `fast` 140, `turbo` 350, `warp` 1,000 WPM, plus `custom`), mode switch (`wpm`/`duration`), logarithmic speed slider across 10–2,000 WPM, all timing and advanced controls, live preview via the core, warnings and error banner, plan card, timeline event toggles and pause pins/reset, sticky transport dock with Start/Pause/Continue/Stop, live speed trim, status display. Resolves the active tab, ensures the content script is injected, sends `TG_ARM`, `TG_TOGGLE_PAUSE`, `TG_ABORT`, `TG_SET_SPEED`, `TG_PING`, and `TG_DISMISS_HUD`, and handles `TG_STATE` and `TG_EXTERNAL_ABORT`. Bundled to `dist/sidepanel.js`; `src/sidepanel/index.html` references `./sidepanel.css` and `./sidepanel.js`. |
-| `src/content/` | Page (isolated world), injected by `chrome.scripting.executeScript` | Idempotent bootstrap (ping/guard flag); HUD in an open shadow root on host `#typegait-hud-host`; session controller state machine; countdown and atomic capture; target eligibility and exact-field lock; guard listeners and pre/post-wait checks; DOM adapters that snapshot existing content and caret (email value-only with `UNKNOWN_CARET = -1`), insert typed text at the locked caret, and verify the whole field (`prefix + typedSegment + suffix`) for input types text/search/email/url/tel, textarea, and plain inline single-line contenteditable; scheduler with pause/Continue (including countdown pause) and live speed trim; post-edit read-back verification; terminal cleanup; `TG_STATE` reporting. |
-| `src/background/` | MV3 service worker | Configures `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })` so clicking the action opens the side panel. Routes keyboard commands to the registered active-session tab when one exists, falling back to the active tab otherwise: `toggle-pause` to `TG_TOGGLE_PAUSE`, `abort-session` to `TG_ABORT` with a reason string. Consumes `TG_STATE`: keeps an authoritative in-memory `ActiveSessionRecord` and a JSON-encoded copy under `typegait.activeSession` in `chrome.storage.session` while the phase is `countdown`, `active`, or `paused`; clears it on terminal phases. Restores the stored record after a worker restart. On active tab change, session tab removal, session tab load, or window focus change/loss, hard-aborts the session: `TG_ABORT` with `external: true` and a reason string to the locked tab when it still exists, and broadcasts `TG_EXTERNAL_ABORT` to extension pages. Serializes lifecycle events through a queue. No network, no page DOM, no page content. |
+| `src/core/` | Side panel bundle and tests (pure library) | Input normalization and limits; text stats; timing validation and defaults (`lockKeyboard` boolean included); profile presets (Careful 36, Distracted 42, Casual 48, Average 62, Fast 140, Turbo 350, Warp 1,000, Lightspeed 6,000, custom via UI); deterministic event generation (mistakes, rewinds, pauses); human-like lognormal type-delay sampling with hesitations; water-filling timing solver for `wpm` and `duration` modes; pin and toggle handling; `replayPlan`; `validatePlan`; public exports frozen in `CONTRACTS.md`. No DOM, clocks, timers, `Math.random`, or Chrome APIs. Engine/algorithm `1.2.0`. |
+| `src/shared/` | All contexts | Message unions, `SessionPhase`, `AbortReasonCode`, `SessionState` (including `resumable`, `keyboardLocked`, `stateSeq`), `ResumeMessage`/`TG_RESUME`, `ResumeResult`, `SessionMetrics`, `PingResponse`, `SESSION_STORAGE_KEY`, `ActiveSessionRecord`. Frozen in `src/shared/messages.ts`. |
+| `src/sidepanel/` | Extension page (side panel) | Preact UI and state in a compact warm-neutral panel (`#f4efe7` page, `#fffdf9` surface, `#2b2622` ink, single `#bc4f2b` accent). Paste → pace → Start up front: Text card (seed in `seed-section` disclosure), Pace card (slow-to-fast presets, WPM/Duration segmented mode, log speed slider 10–10,000 WPM, visible `lock-keyboard-input` toggle, `tuning-section` and `advanced-section` disclosures), compact Plan card, Timeline in a disclosure, sticky transport dock. Root `form.app` carries `data-live="true"` during countdown/active/paused, hiding topbar and workspace so only the small progress/transport dock remains; terminal phases restore the full panel. Resolves the active tab, ensures the content script is injected, sends `TG_ARM`, `TG_TOGGLE_PAUSE`, `TG_RESUME`, `TG_ABORT`, `TG_SET_SPEED`, `TG_PING`, and `TG_DISMISS_HUD`, and handles `TG_STATE` and `TG_EXTERNAL_ABORT`. Incoming states pass through `sessionGuard` (`stateSeq` ordering + resumable tracking) so HUD-initiated Continue/refusal states can safely follow a terminal abort while stale states cannot resurrect ended sessions. `useSession` exposes `resume` and `resumeBusy`. Bundled to `dist/sidepanel.js`; `src/sidepanel/index.html` references `./sidepanel.css` and `./sidepanel.js`. |
+| `src/content/` | Page (isolated world), injected by `chrome.scripting.executeScript` | Idempotent bootstrap (ping/guard flag); compact 252px warm-neutral HUD progress box in an open shadow root on host `#typegait-hud-host` (`hud`, `hud-status`, `hud-progress`, `hud-detail`, `hud-pause`, `hud-resume`, `hud-stop`, `hud-dismiss`; attributes `data-phase`, `data-keyboard-lock`, `data-reason-code`); session controller state machine; countdown and atomic capture; target eligibility and exact-field lock; guard listeners and pre/post-wait checks; window capture-phase `keydown` keyboard lock with extension-command/modifier exemptions and lock-off abort-on-typing fallback; resumable guard-abort snapshot and `TG_RESUME` re-verification; DOM adapters that snapshot existing content and caret (email value-only with `UNKNOWN_CARET = -1`), insert typed text at the locked caret, and verify the whole field (`prefix + typedSegment + suffix`) for input types text/search/email/url/tel, textarea, and plain inline single-line contenteditable; scheduler with pause/Continue (including countdown pause) and live speed trim; post-edit read-back verification; terminal cleanup; monotonic `stateSeq` and `TG_STATE` reporting. |
+| `src/background/` | MV3 service worker | Configures `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })` so clicking the action opens the side panel. Routes keyboard commands to the registered active-session tab when one exists, falling back to the active tab otherwise: `toggle-pause` to `TG_TOGGLE_PAUSE`, `abort-session` to `TG_ABORT` with a reason string. Consumes `TG_STATE`: keeps an authoritative in-memory `ActiveSessionRecord` and a JSON-encoded copy under `typegait.activeSession` in `chrome.storage.session` while the phase is `countdown`, `active`, or `paused`; clears it on terminal phases (including a resumable `aborted`, which re-registers when a later `TG_STATE` reports `active` after Continue). Restores the stored record after a worker restart. On active tab change, session tab removal, session tab load, or window focus change/loss, hard-aborts the session: `TG_ABORT` with `external: true` and a reason string to the locked tab when it still exists, and broadcasts `TG_EXTERNAL_ABORT` to extension pages. Serializes lifecycle events through a queue. No network, no page DOM, no page content. |
 | `scripts/` | Node.js build tooling | `scripts/build.mjs` bundles the three entry points with esbuild and copies static assets to `dist/`; `scripts/package.mjs` builds a zip under `release/` from `dist/`; `scripts/make-icons.mjs` generates the PNG icons referenced by the manifest. |
-| `tests/` | Vitest / Playwright | Core unit/property, jsdom adapter/controller/HUD/scheduler, mocked-background supervisor, and Chromium extension end-to-end tests. Local results and scope are in [DEVLOG.md](DEVLOG.md) and section 13. |
+| `tests/` | Vitest / Playwright | Core unit/property, jsdom adapter/controller/HUD/scheduler, side-panel helpers/unit, mocked-background supervisor, and Chromium extension end-to-end tests. Local results and scope are in [DEVLOG.md](DEVLOG.md), [REQUESTS.md](REQUESTS.md), and section 13. |
 
 ## 3. Data flow
 
 ```text
 +------------------------------- Side panel (extension page) -------------------------------+
-|  Preact UI (Timing Studio, transport, status)                                             |
+|  Preact UI (compact Text / Pace / Plan / Timeline + live minimal dock)                     |
 |       |                                                                                   |
 |       +--> src/core: generatePlan(request) -> Plan; validatePlan(plan)                    |
 |       |    (text, timing, seed, disabledEventIds, pins kept in memory only)               |
 |       v                                                                                   |
-|  Transport: TG_ARM{plan, countdownMs, sessionId}                                          |
+|  Transport: TG_ARM{plan, countdownMs, sessionId} | TG_RESUME | TG_TOGGLE_PAUSE | TG_ABORT   |
 +---------------|---------------------------------------------------------------------------+
                 | chrome.tabs.sendMessage to the target tab (after TG_PING / injection)
                 v
 +------------------------------- Background service worker --------------------------------+
 |  Action click -> open side panel (setPanelBehavior openPanelOnActionClick)                |
-|  chrome.commands.onCommand -> TG_TOGGLE_PAUSE / TG_ABORT(reason) to session tab/active  |
+|  chrome.commands.onCommand -> TG_TOGGLE_PAUSE / TG_ABORT(reason) to session tab/active   |
 |  Watchers: tabs.onActivated, tabs.onRemoved, tabs.onUpdated(loading), windows.onFocusChanged
 |  Consumes TG_STATE from content script:                                                  |
-|    countdown/active/paused -> store record; completed/aborted/error -> clear record      |
+|    countdown/active/paused -> store record; terminal -> clear record                     |
 |  Session record: chrome.storage.session["typegait.activeSession"]                         |
 |                   = JSON string of { tabId, windowId, sessionId }                        |
 |  On tab/window change: TG_ABORT{external: true, reason} -> locked tab (if reachable);    |
@@ -61,16 +62,19 @@ Design tenets:
                 | chrome.tabs.sendMessage(tabId, TG_ABORT | TG_TOGGLE_PAUSE)
                 v
 +------------------------------- Content script (page, isolated world) ---------------------+
-|  HUD (#typegait-hud-host, open shadow root)   Session controller (state machine)          |
+|  HUD progress box (#typegait-hud-host, open shadow root)   Session controller            |
 |       ^                                            |                                      |
-|       | hud-stop / hud-pause                       +--> guards (focus, selection, DOM,   |
-|       |                                            |    visibility, input, navigation)    |
+|       | hud-pause / hud-resume / hud-stop          +--> guards (focus, selection, DOM,   |
+|       | hud-dismiss                                |    visibility, input, navigation)    |
+|       |                                            +--> keyboard lock (window keydown cap) |
 |       |                                            +--> scheduler (delayMs, pause, speed)  |
+|       |                                            +--> resume snapshot -> guardLock()     |
 |       |                                            +--> DOM adapter (apply + read back)   |
 +-------|--------------------------------------------|--------------------------------------+
-        | TG_STATE (runtime message, throttled / immediate on phase change)
+        | TG_STATE (runtime message, throttled / immediate on phase change;
+        |           carries stateSeq, resumable, keyboardLocked, metrics)
         v
-  Side panel (renders state) and background worker (registers/clears session record)
+  Side panel (renders state through sessionGuard) and background worker (registers/clears record)
                                                      Page DOM: exactly one locked field
                                                      (input / textarea / plain contenteditable)
 ```
@@ -78,22 +82,23 @@ Design tenets:
 Notes:
 
 - The side panel generates the plan and keeps the pasted text in memory. The plan travels to the content script in `TG_ARM`. The background service worker never receives the text or plan.
-- The content script sends `TG_STATE` updates. Throttled progress updates are sent during `active`; phase changes are sent immediately. The side panel renders them, and the background worker consumes them to register the `typegait.activeSession` record while a session is in `countdown`, `active`, or `paused` and to clear it on terminal phases.
+- The content script sends `TG_STATE` updates. Throttled progress updates are sent during `active`; phase changes are sent immediately; a `TG_RESUME` success or refusal emits fresh state with an incremented `stateSeq`. The side panel renders them through `sessionGuard`, and the background worker consumes them to register the `typegait.activeSession` record while a session is in `countdown`, `active`, or `paused` and to clear it on terminal phases.
 - `TG_EXTERNAL_ABORT` is broadcast to extension pages on supervisor aborts and when the registered tab is removed (where no tab message can be delivered).
+- When the in-page HUD's Continue is clicked after a resumable abort, the content script emits `active` (or a non-resumable `aborted` refusal) with a newer `stateSeq`; the side panel accepts that state only for the same session with a strictly newer sequence while its tracked abort was resumable (or for its own in-flight `TG_RESUME`). The background worker re-registers the session from the `active` `TG_STATE`.
 
-## 4. Sequence: arm, countdown, lock, typing, stop
+## 4. Sequence: arm, countdown, lock, typing, pause, keyboard lock, continue, stop
 
 ```text
 User            Side panel           Background SW          Content script          Page DOM
  |  paste text,    |                       |                      |                     |
- |  tune timing    |                       |                      |                     |
+ |  choose pace,   |                       |                      |                     |
+ |  Start          |                       |                      |                     |
  |---------------->| generatePlan()        |                      |                     |
  |                 | validatePlan()        |                      |                     |
- |  Start          |                       |                      |                     |
- |---------------->| TG_PING; inject content script via scripting.executeScript if absent
+ |                 |--- TG_PING; inject content script via scripting.executeScript if absent
  |                 |--- TG_ARM{plan, countdownMs, sessionId} ----->|                     |
  |                 |                       |                      | start countdown, HUD|
- |                 |<-- TG_STATE(countdown) --(runtime broadcast; background also receives)
+ |                 |<-- TG_STATE(countdown, stateSeq) --(runtime broadcast; background also receives)
  |                 |                       |<-- TG_STATE(countdown) -> register record  |
  |  click target field in page ------------------------------->   | focus moves freely  |
  |                 |                       |                      | countdown reaches 0 |
@@ -116,13 +121,26 @@ User            Side panel           Background SW          Content script      
  |  Pause/Continue via Alt+Shift+P: ------>| onCommand -> session tab (else active tab) TG_TOGGLE_PAUSE
  |                                         |  countdown: freeze remainder, no lock; active: freeze wait
  |                                         |  paused: Continue resumes countdown or typing from frozen time
- |                 |                       |                      |                     |
+ |                                         |                      |                     |
+ |  keys pressed while lock on:            |                      | window capture keydown
+ |  (physical key in page) -------------------------------------->| preventDefault/stop, modifiers & Alt+Shift+P/X pass
+ |  keys pressed while lock off:           |                      | active/paused keydown -> abortWithRecovery(input-detected)
+ |                                         |                      |                     |
+ |  guard abort (focus change, value/caret drift, verification mismatch, typing when lock off, etc.)
+ |                 |<-- TG_STATE(aborted, reasonCode, resumable=true, stateSeq) ------|
+ |                 |  full panel restored; resume-button shown only when resumable   |
+ |                 |<-- TG_STATE(aborted, ...) ------> background clears record      |
+ |  Continue (panel resume-button or HUD hud-resume): TG_RESUME ->| guardLock() re-verifies
+ |                 |<-- TG_STATE(active, stateSeq+1) or TG_STATE(aborted, resumable=false, stateSeq+1)
+ |                 |  accepted only when strictly newer for the same session        |
+ |                 |                       |                      | resume remaining ops from currentOpIndex
+ |                                         |                      |                     |
  |  completion: final full verify passes -> nextOpIndex == planOpCount                   |
  |                 |<-- TG_STATE(completed) ---(also broadcast to background)-----------|
  |                 |                       |<-- TG_STATE(completed) -> clear record     |
  |                 |                       |                      |                     |
  |  ---- stop paths ----                   |                      |                     |
- |  HUD Stop / panel Stop -> TG_ABORT -------------------------->| abort, cleanup, HUD removed
+ |  HUD Stop / panel Stop -> TG_ABORT --------------------------->| abort, cleanup, not resumable
  |  Alt+Shift+X: ------------------------->| onCommand -> TG_ABORT{reason} ->|            |
  |  tab switch / close / reload / window blur                      |                     |
  |                 |                       |-- TG_ABORT{external: true, reason} ->|      |
@@ -137,22 +155,23 @@ Defined in `src/shared/messages.ts`. All messages are typed unions carried over 
 
 | Message | Sender -> receiver | Payload | Purpose |
 | --- | --- | --- | --- |
-| `TG_ARM` | Side panel -> content script | `{ type: 'TG_ARM', plan: Plan, countdownMs: number, sessionId: string }` | Starts a new session with the validated plan, countdown, and session id. |
+| `TG_ARM` | Side panel -> content script | `{ type: 'TG_ARM', plan: Plan, countdownMs: number, sessionId: string }` | Starts a new session with the validated plan (whose `timing.lockKeyboard` selects keyboard behavior), countdown, and session id. Resets speed factor to 1. |
 | `TG_TOGGLE_PAUSE` | Side panel -> content script; background -> content script (registered session tab, else active tab, from the toggle-pause command; HUD click directly) | `{ type: 'TG_TOGGLE_PAUSE' }` | Toggles pause/continue in `countdown`, `active`, or `paused`. During countdown (before lock) it freezes the remaining countdown and reports `countdownRemainingMs`; when paused, Continue restarts the countdown from that remainder. During active typing it freezes the remaining delay over the locked field; when paused, Continue resumes from that remaining delay. |
-| `TG_ABORT` | Side panel -> content script; background -> content script (session tab for commands, locked tab for supervisor aborts) | `{ type: 'TG_ABORT', reason?: string, external?: boolean }` | Aborts the current session. HUD Stop and panel Stop end with `user`; the abort shortcut is forwarded by the background worker with reason `Emergency shortcut`, mapped by the content controller to `external`; supervisor aborts set `external: true` with a descriptive reason. |
-| `TG_SET_SPEED` | Side panel -> content script | `{ type: 'TG_SET_SPEED', factor: number }` | Live speed trim (0.5x-2.0x in the UI) for remaining unpinned ops. |
+| `TG_RESUME` | Side panel (continue after abort) -> content script | `{ type: 'TG_RESUME' }` | Explicit Continue after a resumable safety-guard abort. Never sent automatically. Reply is `ResumeResult` `{ ok, phase, error?, reasonCode?, message? }`. The content controller re-verifies the same locked field via `guardLock()`; on success it resumes remaining ops from `currentOpIndex` and emits fresh `active` state; on failure it clears the recovery snapshot, stays `aborted`, emits non-resumable state with the failure reason, and makes no edit. Rejected when running (`A session is already running.`) or with no snapshot (`Nothing to continue.`). The HUD's `hud-resume` invokes the same controller method in-page. |
+| `TG_ABORT` | Side panel -> content script; background -> content script (session tab for commands, locked tab for supervisor aborts) | `{ type: 'TG_ABORT', reason?: string, external?: boolean }` | Aborts the current session. HUD Stop and panel Stop end with `user`; the abort shortcut is forwarded by the background worker with reason `Emergency shortcut`, mapped by the content controller to `external`; supervisor aborts set `external: true` with a descriptive reason. Non-guard aborts are not resumable. |
+| `TG_SET_SPEED` | Side panel -> content script | `{ type: 'TG_SET_SPEED', factor: number }` | Live speed trim (0.5x–2.0x in the UI) for remaining unpinned ops. |
 | `TG_DISMISS_HUD` | Side panel -> content script | `{ type: 'TG_DISMISS_HUD' }` | Dismisses the HUD in terminal or idle phase. Listed among the side panel's sends in `CONTRACTS.md`; the content controller handles it. |
 | `TG_PING` | Side panel -> content script | `{ type: 'TG_PING' }` | Checks whether the content script is already injected and responsive. Reply is `PingResponse`: `{ ok: true, ready: true, phase: SessionPhase | 'idle' }`. |
-| `TG_STATE` | Content script -> side panel, background worker, and extension pages | `{ type: 'TG_STATE', state: SessionState }` | Throttled progress during active typing; immediate on phase changes and terminal states. The side panel renders it; the background worker registers or clears the active session record from it. |
+| `TG_STATE` | Content script -> side panel, background worker, and extension pages | `{ type: 'TG_STATE', state: SessionState }` | Throttled progress during active typing; immediate on phase changes and terminal states, including resume success/refusal. The side panel renders it through `sessionGuard`; the background worker registers or clears the active session record from it. |
 | `TG_EXTERNAL_ABORT` | Background -> extension pages | `{ type: 'TG_EXTERNAL_ABORT', tabId: number, sessionId?: string, reason: string }` | Broadcast when the background worker aborts a registered session on tab or window changes, and when the session tab is removed (where no tab message can be delivered). |
 
 Type unions:
 
-- `SidepanelToContentMessage = ArmMessage | TogglePauseMessage | AbortMessage | SetSpeedMessage | DismissHudMessage | PingMessage`
+- `SidepanelToContentMessage = ArmMessage | TogglePauseMessage | ResumeMessage | AbortMessage | SetSpeedMessage | DismissHudMessage | PingMessage`
 - `BackgroundToContentMessage = TogglePauseMessage | AbortMessage`
 - `ExtensionBroadcastMessage = StateMessage | ExternalAbortBroadcast`
 
-`SessionState` fields: `sessionId`, `phase`, `planOpCount`, `currentOpIndex` (index of the next op; equals `planOpCount` when finished), `countdownRemainingMs?`, `targetLabel?`, `lockLevel?` (`'exact-field'`), `speedFactor`, `elapsedMs`, `message?`, `reasonCode?`, `metrics?` (`mistakesCorrected`, `backspaces`, `typedOps`), `updatedAt`.
+`SessionState` fields: `sessionId`, `phase`, `planOpCount`, `currentOpIndex` (index of the next op; equals `planOpCount` when finished), `countdownRemainingMs?`, `targetLabel?`, `lockLevel?` (`'exact-field'`), `speedFactor`, `elapsedMs`, `message?`, `reasonCode?`, `metrics?` (`mistakesCorrected`, `backspaces`, `typedOps`), `updatedAt`, `resumable?` (true only when `phase === 'aborted'` with a retained recovery snapshot), `keyboardLocked?` (true while running with lock enabled), `stateSeq?` (positive integer, monotonic per controller/emission across the session's lifetime).
 
 `reason` in `TG_ABORT` and `TG_EXTERNAL_ABORT` is a free-form string; `SessionState.reasonCode` is the typed `AbortReasonCode`. The content controller's `mapAbortMessage` maps an empty reason to `user` (or `external` when `external: true`); exact `user` to `user`; exact or patterned tab/window strings to `tab-or-window-changed`; reasons containing `navigat` to `navigation`; `visibility-hidden` or reasons containing `hidden` to `visibility-hidden`; `timeout` to `timeout`; `external`, `Emergency shortcut`, `emergency`, or `external: true` to `external`; and anything else to `user`. That mapping is not frozen in `messages.ts` or `CONTRACTS.md` (see [PLAN.md section 14](PLAN.md#14-open-contract-follow-ups)).
 
@@ -164,40 +183,49 @@ Type unions:
 
 | From | Event | To | Notes |
 | --- | --- | --- | --- |
-| `idle` | `TG_ARM` received | `countdown` | Validates message shape and plan prerequisites; starts countdown timer; shows HUD. |
+| `idle` | `TG_ARM` received | `countdown` | Validates message shape and plan prerequisites; starts countdown timer; shows HUD; clears any recovery snapshot; resets speed to 1. |
 | `countdown` | Countdown reaches zero and capture/preflight succeed | `active` | Snapshots existing content and locked caret (email: value only, `UNKNOWN_CARET = -1`); existing content is allowed and preserved. Locks exact target; arms guards; schedules first op. |
 | `countdown` | Capture or preflight rejected: no focused editable field, password, unsupported type/element, nested/rich/multiline `contenteditable`, newline-incompatible plan, or `maxLength` overflow (`unsupported-target`); disabled/read-only (`target-readonly`); non-collapsed or unverifiable selection (`selection-moved`) | `error` | Terminal; zero edits; `reasonCode` is the rejection code (`error` with message `Could not lock the selected field.` for an unexpected capture exception); HUD shows `Error: ...`. |
-| `countdown` | User, visibility, navigation, or supervisor abort before capture | `aborted` | Terminal; cleanup. |
+| `countdown` | User, visibility, navigation, or supervisor abort before capture | `aborted` | Terminal; cleanup; not resumable. |
 | `countdown` | `TG_TOGGLE_PAUSE` (panel, HUD, or command) before any lock | `paused` | Freezes the remaining countdown in `SessionState.countdownRemainingMs`; no field is captured or locked; guards stay active. |
 | `paused` (paused before lock: `countdownRemainingMs` present and no `targetLabel`) | `TG_TOGGLE_PAUSE` (Continue) | `countdown` | Restarts the countdown for the frozen remainder; capture then proceeds normally. |
 | `active` | `TG_TOGGLE_PAUSE` or pause command | `paused` | Freezes remaining delay of the current wait; locked field and guards stay active. |
-| `paused` (paused after lock) | `TG_TOGGLE_PAUSE` (Continue) | `active` | Continues remaining delay; does not reset it. |
-| `active` | Guard or verification failure | `aborted` | Terminal; includes `reasonCode`; no auto-resume or retry. |
-| `active` | `TG_ABORT` or supervisor abort | `aborted` | Terminal; `user`, `external`, or mapped supervisor reason. |
+| `paused` (paused after lock) | `TG_TOGGLE_PAUSE` (Continue) | `active` | Continues remaining delay; does not reset it. Re-verifies lock before continuing; a failed guard aborts via `abortWithRecovery`. |
+| `active` | Guard or verification failure | `aborted` | Terminal unless resumed explicitly; includes `reasonCode`. Guard-originated aborts retain a recovery snapshot and emit `resumable: true`; no auto-resume or retry. |
+| `active` | `TG_ABORT` or supervisor abort | `aborted` | Terminal; `user`, `external`, or mapped supervisor reason; never resumable. |
 | `active` | All ops finished and final verification passes | `completed` | Terminal; whole field equals expected `prefix + typedSegment + suffix` and typed segment equals `plan.text`; for an empty field, field content equals `plan.text` exactly. |
-| `active` | Final verification fails | `aborted` | `reasonCode: 'verification-failed'` (or `selection-moved` on caret drift). |
-| `paused` | Abort, guard, or supervisor event | `aborted` | Terminal; guards remain armed while paused. |
-| `completed` / `aborted` / `error` | New `TG_ARM` with a new `sessionId` | `countdown` | Re-arm is explicit and user-initiated only. |
+| `active` | Final verification fails | `aborted` | `reasonCode: 'verification-failed'` (or `selection-moved` on caret drift); guard-originated failure uses `abortWithRecovery`, so it can be explicitly continued after re-verification. |
+| `paused` | Abort, guard, or supervisor event | `aborted` | Guards remain armed while paused. Guard-originated failures are resumable; user/supervisor/visibility aborts are not. |
+| `aborted` with `resumable: true` | Explicit `TG_RESUME` (panel Continue, HUD Continue) and `guardLock()` succeeds | `active` | Restores snapshot refs, fresh scheduler at preserved speed factor, generation increment, listeners attached, fresh `TG_STATE(active)`; remaining ops run from `currentOpIndex`. |
+| `aborted` with `resumable: true` | Explicit `TG_RESUME` and `guardLock()` fails | `aborted` | Final refusal: snapshot and live plan/target refs cleared, failure `reasonCode`/`message`, `resumable: false`, fresh state emitted; no edits. `Continue` disappears in panel/HUD. |
+| `completed` / `aborted` / `error` | New `TG_ARM` with a new `sessionId` | `countdown` | Re-arm is explicit and user-initiated only. A `TG_RESUME` on a non-resumable abort or completed/error session is rejected with `Nothing to continue.` (or `A session is already running.` if running). |
 
 Capture/preflight rejection uses phase `error` with zero edits. Runtime aborts after lock (including user, guard, supervisor, verification, and unexpected runtime failures) use phase `aborted`, with `reasonCode: 'error'` for an unexpected exception. Successful completion uses `completed`.
+
+**Resume snapshot invariants.** `captureResumeSnapshot()` runs only inside `terminate` when `resumable && phase === 'aborted'` (set by `abortWithRecovery`, used by guard/verification failures and lock-off typing). It stores the plan, ops, `planOpCount`, `currentOpIndex`, locked target, adapter, expected `FieldState`, target label, metrics, elapsed time, and speed factor. `terminate` drops live plan/target refs regardless; only the snapshot survives. User abort, external/supervisor abort, visibility/navigation abort, capture error, completion, and teardown never retain it. `resumeSession()` is synchronous with respect to guards: it restores refs, runs `guardLock()` (connection, visibility, editability, focus, expected value, expected caret/selection), and either clears the snapshot and continues or clears it permanently and refuses.
+
+**Keyboard lock invariants.** `isKeyboardLockEnabled()` reads `plan?.timing?.lockKeyboard === true`; `isKeyboardLockActive()` requires a running phase. The capture listener ignores untrusted events and events originating within the HUD, passes `isExtensionCommandCombo` events (`Alt+Shift+P`/`Alt+Shift+X`) and pure modifier keys, and under active lock calls `preventDefault`/`stopPropagation`/`stopImmediatePropagation` without aborting. When lock is off, trusted non-modifier typing keys during a locked phase call `abortWithRecovery('input-detected', 'Keyboard input detected')`. `SessionState.keyboardLocked` is emitted true only while running with lock enabled.
+
+**Side-panel state guard.** `src/sidepanel/lib/sessionGuard.ts` tracks `{ sessionId, stateSeq, resumable }`. Non-terminal phases are always accepted. Once the panel reaches a terminal phase (`completed`/`aborted`/`error`), it accepts an incoming state only when the sequence is finite and newer than tracked (when provided), and only for (a) an in-flight panel-initiated Continue (`resumeBusy` while aborted) or (b) an aborted state tracked as resumable (HUD-initiated Continue or refusal) for the same session. A refusal with `incoming.phase === 'aborted'` must have `resumable !== true`. States without `stateSeq` fall back to same-session structural checks only for HUD continuation. `nextStateTrack` advances sequence and resumable bookkeeping on every accepted state.
 
 `TG_SET_SPEED` does not change phase. It is accepted during `countdown`, `active`, and `paused`, updates `SessionState.speedFactor`, and scales only delays that have not yet elapsed: the remaining portion of the current unpinned wait and all later unpinned waits. Pinned waits are tracked in real time and never scaled. Pausing the countdown before lock and continuing it from the frozen remainder is part of the contract; paused state carries `countdownRemainingMs` and no `targetLabel` until a field is locked. The side panel, HUD, and keyboard command all present the paused action as **Continue**.
 
 ## 7. Timing model summary
 
-- **Plan:** `generatePlan({ text, timing, seed, disabledEventIds, pins })` returns `Plan` with `engineVersion` (`1.1.0`), `algorithmVersion` (`1.1.0`), normalized `text`, `seed`, `timing`, ordered `ops`, `events`, `disabledEventIds`, `pins`, `stats`, and `warnings`.
-- **Timing bounds and presets:** target WPM validates 10–2,000; duration 500 ms–3,600,000 ms; countdown 0–15 s; mistake rate 0–10 per 100 chars; rewrite rate 0–20 per 100 words; pause scale 0.25–2. Shared delay bounds include active key delay 1–520 ms and backspace interval 2–150 ms so Warp (1,000 WPM) and custom 2,000 WPM plans are feasible. Built-in presets are Careful 36, Average 62 (equals `DEFAULT_TIMING`), Casual 48, Fast 140, Turbo 350, Warp 1,000, and Distracted 42; the panel lists them slowest to fastest.
+- **Plan:** `generatePlan({ text, timing, seed, disabledEventIds, pins })` returns `Plan` with `engineVersion` (`1.2.0`), `algorithmVersion` (`1.2.0`), normalized `text`, `seed`, `timing` (including `lockKeyboard`), ordered `ops`, `events`, `disabledEventIds`, `pins`, `stats`, and `warnings`.
+- **Timing bounds and presets:** target WPM validates 10–10,000; duration 500 ms–3,600,000 ms; countdown 0–15 s; mistake rate 0–10 per 100 chars; rewrite rate 0–20 per 100 words; pause scale 0.25–2. Shared delay bounds include active key delay 1–520 ms and backspace interval 1–150 ms so Warp (1,000 WPM), Lightspeed (6,000 WPM), and custom 10,000 WPM plans are feasible on typical text. Built-in presets in declaration order: Careful 36, Average 62 (equals `DEFAULT_TIMING`), Casual 48, Fast 140, Turbo 350, Warp 1,000, Lightspeed 6,000, Distracted 42; the panel lists them slowest to fastest, then Custom. `lockKeyboard` is validated as a boolean and is `true` in every preset and default.
 - **Ops:** `type` (one grapheme), `backspace` (one grapheme), `pause` (timed op with `reason`: `comma`, `sentence`, `paragraph`, `distraction`, or `notice`). Each op has semantic `id`, `delayMs` (wait before the op; pause duration for pause ops), and optional `pinned`.
 - **Roles:** type ops carry `role: 'target' | 'typo' | 'retype'`; backspace ops carry `role: 'correction' | 'rewind'`; pause ops carry `reason`; type/pause ops may carry `eventId`.
 - **Events:** `HumanEvent { id, kind: 'mistake' | 'rewind', label, enabled, opIds }`. Selection of mistakes and rewinds depends only on text, timing rates, and seed, not on disabled events; disabled events do not emit ops. Structure pause ids are anchored semantically so unrelated toggles do not rename them.
 - **Pauses:** structural pauses (`comma`, `sentence`, `paragraph`, `distraction`) are anchored to target positions and emitted before the relevant target atom. `notice` pauses belong to a mistake or rewind event and precede its backspaces; they sample `detectionDelayMs`. Unpinned pause durations are sampled from their reason's range (notice: detection delay) and multiplied by `pauseScale`; pins are applied later by the solver.
-- **Solver:** `wpm` mode scales unpinned active ops toward `targetWpm` within clamp bounds; `duration` mode scales unpinned ops by one common factor toward `targetDurationMs` within per-category bounds. Pinned delays override solved values, are excluded from the solve, and survive retiming exactly. Infeasible targets return the closest feasible plan with `stats.feasible = false`, `infeasibleReason`, and `feasibleMinMs`/`feasibleMaxMs`. Feasibility range is returned in both modes.
+- **Type-delay sampling:** `sampleTypeDelayMs(seed, opId, atom, role, timing)` draws a deterministic lognormal factor `clamp(exp(sigma * z), 0.25, 4)` with `sigma = 0.14 + 0.46 * rhythmVariation`, scales by `BASE_TYPE_DELAY_MS` (105 ms), character-class weight, punctuation slowdown (when applicable), role factor, and with probability `0.06 + 0.16 * rhythmVariation` multiplies by a hesitation `1.25 + 0.7 * rng.next()`. Raw delays are deterministic per seed/op.
+- **Solver:** `wpm` mode solves unpinned active ops to `targetWpm`'s active typing time using `allocate(entries, budget)`: budget above each entry's lower bound is water-filled in proportion to raw sampled delays, with per-entry caps, so relative variance survives at high speed. `duration` mode scales unpinned ops by one common factor toward `targetDurationMs` within per-category bounds. Pinned delays override solved values, are excluded from the solve, and survive retiming exactly. Infeasible targets return the closest feasible plan with `stats.feasible = false`, `infeasibleReason`, and `feasibleMinMs`/`feasibleMaxMs`. Feasibility range is returned in both modes.
 - **Stats:** `activeDelayMs` (type/backspace ops), `pauseDelayMs` (pause ops), `totalDelayMs`; `activeWpm = (chars / 5) / (activeDelayMs / 60000)`; `wallWpm = (chars / 5) / (totalDelayMs / 60000)`; `mistakes` and `rewinds` count enabled events only.
 - **Runtime scheduling (`src/content/scheduler.ts`):**
   - Countdown is outside plan delays.
   - Each op waits `delayMs` before executing.
   - Unpinned waits keep their remaining time in plan time and run at `speedFactor`: real time = plan time / factor. Pinned waits keep remaining real time and ignore the factor.
-  - Speed changes consume elapsed time at the old factor, then apply the new factor to the un-elapsed remainder of the current unpinned wait and later waits. Pinned waits are unaffected. Factors are clamped to 0.5-2.0 (default 1).
+  - Speed changes consume elapsed time at the old factor, then apply the new factor to the un-elapsed remainder of the current unpinned wait and later waits. Pinned waits are unaffected. Factors are clamped to 0.5–2.0 (default 1).
   - Pause freezes the remaining wait and clears the timer; resume re-arms the remaining time. Abort resolves any pending wait as aborted immediately and makes the scheduler inert.
   - All guards run after the wait, before the edit, and again after the edit.
   - Core `replayPlan` and `validatePlan` prove that applying the ops from empty produces `plan.text` with no underflow.
@@ -231,7 +259,7 @@ How one edit is applied (`type` inserts one atom at the expected caret; `backspa
 3. Fallback only if the native command left the field unchanged: for normal inputs and textareas, `setRangeText` plus selection update and an `InputEvent` (`insertText` or `deleteContentBackward`); for `contenteditable`, a `Range` insertion or deletion with the selection collapsed appropriately and an `InputEvent`. If the native command changed the field to an unexpected state, fail without a fallback.
 4. Read back the complete value or text and selection after every attempt. If it equals the expected state, report success; otherwise fail with `verification-failed`. Email inputs also require the structural single-atom insertion/deletion result above.
 
-Adapters never overwrite a mismatch, never clear existing content, and make at most one native-then-fallback attempt inside a normal op (native-only for email). The controller treats any failure as a hard abort. Limits and guarantees: [SAFETY.md](SAFETY.md); target matrix: [COMPATIBILITY.md](COMPATIBILITY.md).
+Adapters never overwrite a mismatch, never clear existing content, and make at most one native-then-fallback attempt inside a normal op (native-only for email). The controller treats any failure as a hard abort (guard-originated failures via `abortWithRecovery`, so they are resumable only after explicit Continue re-verification). Limits and guarantees: [SAFETY.md](SAFETY.md); target matrix: [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## 9. Build output
 
@@ -261,6 +289,7 @@ Manifest V3 entries as declared in `public/manifest.json` (see [ADR-0004](ADR/00
 | --- | --- |
 | `manifest_version` | `3` |
 | `name` / `short_name` / `version` | `Typegait` / `Typegait` / `0.1.0` |
+| `description` | `Types text into one locked field with human-like timing, pauses and corrections — up to 10,000 WPM.` |
 | `minimum_chrome_version` | `116` (Chromium side panel behavior used by the background worker) |
 | `permissions` | `sidePanel`, `storage`, `scripting` |
 | `host_permissions` | `http://*/*`, `https://*/*` - on-demand injection into normal web pages |
@@ -277,7 +306,7 @@ Not requested or declared: `tabs`, `activeTab`, `<all_urls>`, `webRequest`, `coo
 
 | Key | Area | Shape | Lifetime | Content |
 | --- | --- | --- | --- | --- |
-| `typegait.activeSession` (`SESSION_STORAGE_KEY`) | `chrome.storage.session` | JSON string encoding `ActiveSessionRecord`: `{ "tabId": number, "windowId": number, "sessionId": string }` | Written by the background worker when `TG_STATE` reports phase `countdown`, `active`, or `paused`; removed on terminal `TG_STATE` phases (`completed`, `aborted`, `error`), supervisor aborts, session tab removal, and browser restart; restored by the worker from storage after a worker restart. | IDs only. No text, plan, URL, or page content. |
+| `typegait.activeSession` (`SESSION_STORAGE_KEY`) | `chrome.storage.session` | JSON string encoding `ActiveSessionRecord`: `{ "tabId": number, "windowId": number, "sessionId": string }` | Written by the background worker when `TG_STATE` reports phase `countdown`, `active`, or `paused`; removed on terminal `TG_STATE` phases (`completed`, `aborted`, `error`), supervisor aborts, session tab removal, and browser restart; restored by the worker from storage after a worker restart. A resumable abort clears it; a successful Continue emits `active`, re-registering the record. | IDs only. No text, plan, URL, or page content. |
 
 The background worker keeps the parsed record in memory as the authoritative session registration, using storage for restoration across MV3 worker suspension. No other storage keys are defined in the frozen contracts. If UI preferences are persisted later, they must be documented here and must never contain pasted text or page data. As of v0.1 design, pasted text and plans live only in memory.
 
@@ -286,24 +315,26 @@ The background worker keeps the parsed record in memory as the authoritative ses
 | API / feature | Context | Use |
 | --- | --- | --- |
 | `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })` | Background | Make an action click open the side panel. Called on worker load, `onInstalled`, and `onStartup`. |
-| `chrome.commands.onCommand` | Background | Receive `toggle-pause` and `abort-session`; send `TG_TOGGLE_PAUSE` or `TG_ABORT` to the active tab. |
+| `chrome.commands.onCommand` | Background | Receive `toggle-pause` and `abort-session`; send `TG_TOGGLE_PAUSE` or `TG_ABORT` to the registered session tab, falling back to active tab. |
 | `chrome.runtime.onMessage` / `sendMessage` | All contexts | Typed messaging and broadcasts. Background consumes `TG_STATE`; side panel consumes `TG_STATE` and `TG_EXTERNAL_ABORT`; background broadcasts `TG_EXTERNAL_ABORT` via `runtime.sendMessage`. |
 | `chrome.scripting.executeScript` | Extension context holding `scripting` (side panel flow) | Inject the content script on demand after a ping finds no receiver. |
 | `chrome.tabs.query` / `sendMessage` / `onActivated` / `onRemoved` / `onUpdated` | Side panel and background | Resolve the active tab; route messages; supervise tab activation, removal, and loading. |
 | `chrome.windows.onFocusChanged` / `WINDOW_ID_NONE` | Background | Supervise window focus change/loss against the registered `windowId`. |
 | `chrome.storage.session` (`get`/`set`/`remove`) | Background | Persist and restore the `typegait.activeSession` record across worker restarts. |
-| DOM: `document.activeElement`, `ShadowRoot`, `Selection`, `InputEvent`, `execCommand`, `setRangeText`, `Range`, event listeners, visibility and layout checks | Content script | HUD, capture, guards, adapter edits, verification. |
+| DOM: `document.activeElement`, `ShadowRoot`, `Selection`, `InputEvent`, `KeyboardEvent`, `execCommand`, `setRangeText`, `Range`, event listeners, visibility and layout checks | Content script | HUD, capture, guards, keyboard-lock capture listener, adapter edits, verification. |
 | Timers (`setTimeout`/`clearTimeout`) and `Date.now()` elapsed tracking | Content script scheduler | Countdown, per-op waits, pause/Continue, speed trim, metrics. Core never uses timers. |
+
+**Keyboard-lock boundary.** Keyboard lock uses a window-level capture `keydown` listener in the content script's isolated world. It can cancel trusted keydown events dispatched to the page before the page's own listeners run, unless another page-world capture listener was registered earlier or browser/OS-level handling consumes the key outside the page. Browser shortcuts (including the extension's own command combos, which intentionally pass), browser chrome focus, OS-level shortcuts, and non-keyboard input (paste, drop, IME, automation) are not intercepted; the existing guards remain responsible for those.
 
 ## 13. Test layers
 
 | Layer | Tooling | Coverage |
 | --- | --- | --- |
-| Core unit/property | Vitest | Normalization, limits, determinism, event toggle stability, pins, solver feasibility, replay/validation, Unicode/grapheme boundaries. |
-| Adapter/controller | Vitest + jsdom + fake timers | Eligibility matrix and capture/preflight `error` phase; append/backspace/caret and whole-field verification in input/textarea/contenteditable; existing-content preservation; email value-only native edits and structural checks; countdown capture; every guard and abort code; pause/Continue including countdown pause; speed trim; cleanup; HUD test ids and Continue labels; newline and `maxLength` rejection. |
-| Side panel | Vitest (4 status/progress tests) + Playwright E2E | Status copy for paused-before-lock and paused-over-locked-field, progress clamping; full UI flow exercised through Playwright: slow-to-fast presets, 10–2,000 WPM slider/input, timing controls, required test ids, plan card/summary, timeline toggles/pins, live speed trim, transport flow, status rendering, and message payloads. |
-| Background | Vitest with mocked Chrome APIs | Action click, command routing (registered session tab first, active tab fallback), session record tracking, tab/window watchers, external abort broadcast, no content storage/network. |
-| End-to-end | Playwright + built unpacked extension in Chromium | Smoke path; exact typing into a text input clean, with mistakes/rewinds, around existing content at a mid-field caret, at Warp 1,000 WPM, and at the 2,000 WPM ceiling; multiline textarea; plain contenteditable; HUD pause/Continue and Stop; side-panel Pause/Continue active typing; countdown pause/Continue before lock; focus-change and tab-switch aborts; live speed trim via UI/HUD with reset; capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm. Adapter-level cases (email value-only, textarea/contenteditable existing content, `maxLength`, controlled-input behavior) and remaining background supervisor cases are covered by jsdom/unit/mocked-background suites; browser coverage of the remaining compatibility matrix is pending/manual. |
+| Core unit/property | Vitest | Normalization, limits, determinism, event toggle stability, pins, solver feasibility/water-filling, high-speed jitter variance retention (1,000–10,000 WPM), replay/validation, Unicode/grapheme boundaries, presets, `lockKeyboard` validation. 117 tests in 4 files. |
+| Adapter/controller | Vitest + jsdom + fake timers | Eligibility matrix and capture/preflight `error` phase; append/backspace/caret and whole-field verification in input/textarea/contenteditable; existing-content preservation; email value-only native edits and structural checks; countdown capture; every guard and abort code; pause/Continue including countdown pause; keyboard lock interception on/off; resumable guard abort snapshot, Continue success and refusals, non-resumable aborts; state sequence emission; speed trim; cleanup; HUD test ids, progress box attributes, Continue/Resume labels; newline and `maxLength` rejection. 192 tests in 7 files. |
+| Side panel | Vitest (19 tests in 4 files) + Playwright E2E | Status copy for paused-before-lock and paused-over-locked-field, progress clamping; `sessionGuard` acceptance/rejection of sequenced post-terminal states; defensive `TG_STATE` parsing (`resumable`, `keyboardLocked`, `stateSeq`); timing draft parsing; full UI flow exercised through Playwright: slow-to-fast presets including Lightspeed 6,000, 10–10,000 WPM slider/input, timing controls, lock toggle, required test ids, disclosures, plan card/summary, timeline toggles/pins, live speed trim, minimal live mode, transport flow, Continue, status rendering, and message payloads. |
+| Background | Vitest with mocked Chrome APIs (23 tests) | Action click, command routing (registered session tab first, active tab fallback), session record tracking, tab/window watchers, external abort broadcast, no content storage/network. |
+| End-to-end | Playwright + built unpacked extension in Chromium (23 tests in 5 spec files) | Smoke path; exact typing into a text input clean, with mistakes/rewinds, around existing content at a mid-field caret, at Warp 1,000 WPM, custom 2,000 WPM, Lightspeed 6,000 WPM, and 10,000 WPM ceiling; multiline textarea; plain contenteditable; HUD pause/Continue and Stop; side-panel Pause/Continue active typing; countdown pause/Continue before lock; focus-change and tab-switch aborts; live speed trim via UI/HUD with reset; capture/preflight rejections in phase `error` (password, number input, non-editable element, newline plan on a single-line input) with zero edits and clean re-arm; keyboard lock on/off; Continue after a focus-change abort completing exactly; Continue refusal when focus was not restored; Continue refusal after value tampering; live minimal panel collapse/restore. Adapter-level cases (email value-only, textarea/contenteditable existing content, `maxLength`, controlled-input behavior) and remaining background supervisor cases are covered by jsdom/unit/mocked-background suites; browser coverage of the remaining compatibility matrix is pending/manual. |
 | Parity vectors | Generated from core (future) | Deterministic input/request -> plan/replay/stats fixtures for any future Rust/WASM or native port. |
 
-Local verification on 2026-12-24: `npm run verify` passed (strict typecheck, 316 Vitest tests in 12 files, build); `npm run test:e2e` passed 17 Playwright tests against the built unpacked extension in Chromium; `npm run package` produced `release/typegait-0.1.0.zip`. Real-site compatibility beyond the fixtures remains best-effort and subject to the manual checks in [COMPATIBILITY.md](COMPATIBILITY.md).
+Local verification on 2026-12-25: `npm run verify` passed (strict typecheck, 351 Vitest tests in 16 files, build); `npm run test:e2e` passed 23 Playwright tests in 5 spec files against the built unpacked extension in Chromium; `npm run package` produced `release/typegait-0.1.0.zip`. Real-site compatibility beyond the fixtures remains best-effort and subject to the manual checks in [COMPATIBILITY.md](COMPATIBILITY.md).

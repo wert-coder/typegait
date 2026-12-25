@@ -10,7 +10,6 @@ export function WarningList({ warnings }: WarningListProps) {
   return (
     <div class="warning-list" data-testid="warning-list" role="status" aria-live="polite">
       <div class="warning-list__head">
-        <AlertIcon class="icon icon--xs" />
         <span>Heads up</span>
       </div>
       <ul class="warning-list__items">

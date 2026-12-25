@@ -45,10 +45,11 @@ export interface TimingDraft {
   rhythmVariation: string;
   punctuationSlowdown: string;
   immediateCorrectionRatio: string;
+  lockKeyboard: boolean;
 }
 
 export type TimingDraftKey = keyof TimingDraft;
-export type TimingDraftFieldKey = Exclude<TimingDraftKey, 'mode'>;
+export type TimingDraftFieldKey = Exclude<TimingDraftKey, 'mode' | 'lockKeyboard'>;
 export type TimingDraftErrors = Partial<Record<TimingDraftFieldKey, string>>;
 
 export interface ParsedTimingDraft {
@@ -155,6 +156,7 @@ export function draftFromTiming(timing: TimingConfig): TimingDraft {
     rhythmVariation: draftNumber(timing.rhythmVariation),
     punctuationSlowdown: draftNumber(timing.punctuationSlowdown),
     immediateCorrectionRatio: draftNumber(timing.immediateCorrectionRatio),
+    lockKeyboard: timing.lockKeyboard,
   };
 }
 
@@ -179,6 +181,7 @@ export function cloneTiming(timing: TimingConfig): TimingConfig {
     paragraphPauseMs: { ...timing.paragraphPauseMs },
     distractionPauseMs: { ...timing.distractionPauseMs },
     distractionRatePer100Words: timing.distractionRatePer100Words,
+    lockKeyboard: timing.lockKeyboard,
   };
 }
 
@@ -203,7 +206,8 @@ export function timingEquals(a: TimingConfig, b: TimingConfig): boolean {
     sameRange(a.sentencePauseMs, b.sentencePauseMs) &&
     sameRange(a.paragraphPauseMs, b.paragraphPauseMs) &&
     sameRange(a.distractionPauseMs, b.distractionPauseMs) &&
-    a.distractionRatePer100Words === b.distractionRatePer100Words
+    a.distractionRatePer100Words === b.distractionRatePer100Words &&
+    a.lockKeyboard === b.lockKeyboard
   );
 }
 
@@ -347,6 +351,7 @@ export function parseTimingDraft(draft: TimingDraft, fallbackDurationMs: number)
     paragraphPauseMs: { minMs: paragraphMin as number, maxMs: paragraphMax as number },
     distractionPauseMs: { minMs: distractionMin as number, maxMs: distractionMax as number },
     distractionRatePer100Words: distractionRate as number,
+    lockKeyboard: draft.lockKeyboard !== false,
   };
   return { timing, errors: [], fieldErrors, validDurationMs: durationValid ? duration.ms : null };
 }

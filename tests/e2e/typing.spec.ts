@@ -172,7 +172,7 @@ test.describe('end-to-end typing', () => {
     expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
     await expectNoErrorBanner(h.sidepanel);
   });
-  test('types exactly at Warp speed (1,000 WPM) and at the 2,000 WPM ceiling', async () => {
+  test('types exactly at Warp speed (1,000 WPM) and a custom 2,000 WPM', async () => {
     test.setTimeout(90_000);
     const h = harness!;
     await configurePanel(h.sidepanel, {
@@ -198,7 +198,7 @@ test.describe('end-to-end typing', () => {
     expect(Date.now() - startedAt).toBeLessThan(15_000);
     await expectNoErrorBanner(h.sidepanel);
 
-    // Re-arm into a cleared field above the preset at the engine ceiling: 2,000 WPM.
+    // Re-arm into a cleared field above the preset at a custom 2,000 WPM target.
     await h.fixture.fill('#target-input', '');
     await configurePanel(h.sidepanel, {
       text: WARP_TEXT,

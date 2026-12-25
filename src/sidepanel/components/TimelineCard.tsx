@@ -49,20 +49,18 @@ export function TimelineCard({
     : 'no plan yet';
 
   return (
-    <details class="details timeline" data-testid="timeline-section">
-      <summary class="details__summary">
-        <span class="details__heading">
-          <span class="details__title">Timeline</span>
-          <span class="details__meta">{summaryMeta}</span>
-        </span>
-        <ChevronIcon class="icon icon--sm details__chevron" />
+    <details class="more timeline" data-testid="timeline-section">
+      <summary class="more__summary">
+        <span class="more__title">Timeline</span>
+        <span class="more__meta">{summaryMeta}</span>
+        <ChevronIcon class="icon icon--xs more__chevron" />
       </summary>
 
-      <div class="details__body timeline__body">
+      <div class="more__body timeline__body">
         <div class="timeline-block">
           <div class="timeline-block__head">
             <h3 class="timeline-block__title">Events</h3>
-            <span class="timeline-block__hint">Uncheck to skip a slip or rewind</span>
+            <span class="timeline-block__hint">Uncheck to skip</span>
           </div>
           <div data-testid="events-list" class="timeline-list-wrap">
             {events.length === 0 ? (
@@ -120,7 +118,7 @@ export function TimelineCard({
         <div class="timeline-block">
           <div class="timeline-block__head">
             <h3 class="timeline-block__title">Pauses</h3>
-            <span class="timeline-block__hint">Edit ms to pin · reset to unpin</span>
+            <span class="timeline-block__hint">Edit ms to pin</span>
           </div>
           <div data-testid="pause-list" class="timeline-list-wrap">
             {pauses.length === 0 ? (

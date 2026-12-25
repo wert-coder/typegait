@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { Plan } from '../../core/types';
 import type {
   AbortMessage,
+  AbortReasonCode,
   ArmMessage,
+  ResumeMessage,
   SessionPhase,
   SessionState,
   SetSpeedMessage,
@@ -22,6 +24,12 @@ import {
 } from '../lib/chrome';
 import { clamp, errorMessage } from '../lib/format';
 import { describeReason } from '../lib/plan';
+import {
+  EMPTY_STATE_TRACK,
+  nextStateTrack,
+  shouldAcceptIncomingState,
+  type AcceptedStateTrack,
+} from '../lib/sessionGuard';
 import type { UiPhase } from '../lib/sessionText';
 
 const STOP_FALLBACK_MS = 900;
@@ -35,11 +43,13 @@ export interface SessionController {
   arming: boolean;
   stopping: boolean;
   pauseBusy: boolean;
+  resumeBusy: boolean;
   liveSpeed: number;
   countdownRemainingMs: number;
   start: (plan: Plan) => Promise<void>;
   stop: () => Promise<void>;
   togglePause: () => Promise<void>;
+  resume: () => Promise<void>;
   updateLiveSpeed: (factor: number) => void;
 }
 
@@ -73,6 +83,12 @@ export function useSession(): SessionController {
   const stoppingRef = useRef(false);
   const [pauseBusy, setPauseBusy] = useState(false);
   const pauseBusyRef = useRef(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const resumeBusyRef = useRef(false);
+  /** True while an explicit Continue (TG_RESUME) is awaiting its first state. */
+  const resumingRef = useRef(false);
+  /** Last accepted content-script state revision for this session. */
+  const stateTrackRef = useRef<AcceptedStateTrack>(EMPTY_STATE_TRACK);
   const [liveSpeed, setLiveSpeedState] = useState(1);
   const liveSpeedRef = useRef(1);
   const [countdownRemainingMs, setCountdownRemainingMs] = useState(0);
@@ -131,6 +147,7 @@ export function useSession(): SessionController {
       clearStopFallback();
       stoppingRef.current = false;
       setStopping(false);
+      stateTrackRef.current = { ...stateTrackRef.current, resumable: false };
       setPhaseBoth('aborted');
       setSessionState((prev) =>
         prev
@@ -151,9 +168,21 @@ export function useSession(): SessionController {
     (incoming: SessionState) => {
       const currentPhase = phaseRef.current;
       // Once a session reaches a terminal phase (completed/aborted/error),
-      // ignore every later TG_STATE for it so stale or duplicate broadcasts
-      // cannot rewrite the outcome or resurrect the session.
-      if (isTerminalPhase(currentPhase)) return;
+      // ignore later TG_STATE for it so stale or duplicate broadcasts cannot
+      // rewrite the outcome or resurrect the session. Exceptions: an explicit
+      // panel-initiated Continue, and strictly newer sequenced states after a
+      // resumable safety abort (the in-page HUD's Continue/resume check).
+      const wasResuming = resumingRef.current;
+      if (
+        !shouldAcceptIncomingState({
+          currentPhase,
+          resuming: wasResuming,
+          tracked: stateTrackRef.current,
+          incoming,
+        })
+      ) {
+        return;
+      }
 
       if (incoming.phase === 'countdown') {
         if (typeof incoming.countdownRemainingMs === 'number') {
@@ -176,7 +205,15 @@ export function useSession(): SessionController {
       setStopping(false);
       pauseBusyRef.current = false;
       setPauseBusy(false);
+      if (wasResuming && !isLivePhase(incoming.phase)) {
+        // The Continue attempt settled as terminal (refused); a live phase
+        // settles it as successfully resumed.
+        resumingRef.current = false;
+      } else if (wasResuming && isLivePhase(incoming.phase)) {
+        resumingRef.current = false;
+      }
 
+      stateTrackRef.current = nextStateTrack(stateTrackRef.current, incoming);
       setSessionState(incoming);
       setPhaseBoth(incoming.phase);
 
@@ -234,10 +271,13 @@ export function useSession(): SessionController {
       setStopping(false);
       pauseBusyRef.current = false;
       setPauseBusy(false);
+      resumingRef.current = false;
+      resumeBusyRef.current = false;
+      setResumeBusy(false);
       setPhaseBoth('aborted');
       setSessionState((prev) =>
         prev
-          ? { ...prev, phase: 'aborted', message, reasonCode: 'external' }
+          ? { ...prev, phase: 'aborted', resumable: undefined, message, reasonCode: 'external' }
           : {
               sessionId: sid,
               phase: 'aborted',
@@ -251,6 +291,7 @@ export function useSession(): SessionController {
             },
       );
       setSessionError(null);
+      stateTrackRef.current = { ...stateTrackRef.current, resumable: false };
       // Ignore late TG_STATE from this dead session.
       sessionIdRef.current = null;
       resetLiveSpeed();
@@ -326,8 +367,12 @@ export function useSession(): SessionController {
         setStopping(false);
         pauseBusyRef.current = false;
         setPauseBusy(false);
+        resumingRef.current = false;
+        resumeBusyRef.current = false;
+        setResumeBusy(false);
         sessionIdRef.current = sessionId;
         targetTabIdRef.current = tab.id;
+        stateTrackRef.current = { sessionId, stateSeq: -1, resumable: false };
         countdownDeadlineRef.current = Date.now() + countdownMs;
         lastSpeedSentRef.current = null;
         liveSpeedRef.current = 1;
@@ -351,6 +396,7 @@ export function useSession(): SessionController {
           clearStopFallback();
           sessionIdRef.current = null;
           targetTabIdRef.current = null;
+          stateTrackRef.current = EMPTY_STATE_TRACK;
           countdownDeadlineRef.current = null;
           setSessionState(null);
           setPhaseBoth('idle');
@@ -364,6 +410,7 @@ export function useSession(): SessionController {
           clearStopFallback();
           sessionIdRef.current = null;
           targetTabIdRef.current = null;
+          stateTrackRef.current = EMPTY_STATE_TRACK;
           countdownDeadlineRef.current = null;
           setSessionState(null);
           setPhaseBoth('idle');
@@ -462,6 +509,62 @@ export function useSession(): SessionController {
     }
   }, []);
 
+  /**
+   * Explicit Continue after a safety-guard abort. Sends TG_RESUME to the same
+   * locked tab; the page script re-verifies the field before resuming, and a
+   * refusal comes back as a safe terminal aborted state without a snapshot.
+   */
+  const resume = useCallback(async (): Promise<void> => {
+    const current = phaseRef.current;
+    const tabId = targetTabIdRef.current;
+    if (current !== 'aborted' || tabId === null || resumeBusyRef.current) return;
+    resumeBusyRef.current = true;
+    setResumeBusy(true);
+    resumingRef.current = true;
+    setSessionError(null);
+    try {
+      const message: ResumeMessage = { type: 'TG_RESUME' };
+      const ack = await sendToTab(tabId, message);
+      const record = ack && typeof ack === 'object' ? (ack as Record<string, unknown>) : null;
+      if (record && record.ok === true) {
+        // The page verified the field and entered active; its fresh TG_STATE
+        // follows, but reflect it immediately so the controls never lag.
+        resumingRef.current = false;
+        setPhaseBoth('active');
+        setSessionState((prev) =>
+          prev
+            ? { ...prev, phase: 'active', resumable: undefined, message: undefined, reasonCode: undefined }
+            : prev,
+        );
+        return;
+      }
+      resumingRef.current = false;
+      const errorText =
+        record && typeof record.error === 'string' && record.error.trim() !== ''
+          ? record.error.trim()
+          : 'The field changed since typing stopped, so the session was not continued.';
+      const reason = record && typeof record.reasonCode === 'string' ? (record.reasonCode as AbortReasonCode) : undefined;
+      const detail = record && typeof record.message === 'string' && record.message.trim() !== '' ? record.message.trim() : errorText;
+      setSessionState((prev) =>
+        prev
+          ? {
+              ...prev,
+              phase: 'aborted',
+              resumable: undefined,
+              reasonCode: reason ?? prev.reasonCode,
+              message: detail,
+            }
+          : prev,
+      );
+    } catch (error) {
+      resumingRef.current = false;
+      setSessionError(`Couldn't reach the page script: ${errorMessage(error)}`);
+    } finally {
+      resumeBusyRef.current = false;
+      setResumeBusy(false);
+    }
+  }, [setPhaseBoth]);
+
   const updateLiveSpeed = useCallback((factor: number): void => {
     if (!Number.isFinite(factor)) return;
     const next = clamp(Math.round(factor * 100) / 100, 0.5, 2);
@@ -486,11 +589,13 @@ export function useSession(): SessionController {
     arming,
     stopping,
     pauseBusy,
+    resumeBusy,
     liveSpeed,
     countdownRemainingMs,
     start,
     stop,
     togglePause,
+    resume,
     updateLiveSpeed,
   };
 }

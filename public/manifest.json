@@ -3,7 +3,7 @@
   "name": "Typegait",
   "short_name": "Typegait",
   "version": "0.1.0",
-  "description": "Types text into one locked field with human-paced timing, pauses and corrections — up to 2,000 WPM.",
+  "description": "Types text into one locked field with human-like timing, pauses and corrections — up to 10,000 WPM.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],

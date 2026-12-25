@@ -1,15 +1,16 @@
 # Typegait Documentation
 
-Start with the project [README](../README.md) for the product overview, quick start, and usage. These documents describe the implemented v0.1.0 as verified locally on 2026-12-24; see [DEVLOG.md](DEVLOG.md) for observed results and [COMPATIBILITY.md](COMPATIBILITY.md) for coverage limits.
+Start with the project [README](../README.md) for the product overview, quick start, and usage. These documents describe the implemented v0.1.0 as verified locally; the latest verification (2026-12-25) covers the faster-pacing, human-jitter, keyboard-lock, explicit-Continue, and compact warm-neutral UI revision. See [DEVLOG.md](DEVLOG.md) for observed results and [COMPATIBILITY.md](COMPATIBILITY.md) for coverage limits.
 
 | Document | What it covers |
 | --- | --- |
 | [PLAN.md](PLAN.md) | Product and engineering plan: vision, users, scope, feature specification, milestones, acceptance criteria, risks, roadmap, open follow-ups. |
-| [SAFETY.md](SAFETY.md) | Safety design and threat model: exact-field lock, capture and lock lifecycle, Pause/Continue, guards, abort codes, supervisor, privacy boundaries, known limitations. |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, data flow, session state machine, message protocol, timing/scheduler behavior, testing layers, build and package scripts. |
-| [COMPATIBILITY.md](COMPATIBILITY.md) | Support matrix for fields, editors, frames, and browsers, plus what Playwright E2E actually observed versus unit/jsdom/mocked-background coverage and manual checks. |
+| [SAFETY.md](SAFETY.md) | Safety design and threat model: exact-field lock, capture and lock lifecycle, Pause/Continue, explicit Continue after safety-guard aborts, keyboard-lock mode, guards, abort codes, supervisor, privacy boundaries, known limitations. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, data flow, session state machine, message protocol, timing/jitter/solver and scheduler behavior, keyboard lock, resume sequencing, testing layers, build and package scripts. |
+| [COMPATIBILITY.md](COMPATIBILITY.md) | Support matrix for fields, editors, frames, and browsers, keyboard-lock limits, plus what Playwright E2E actually observed versus unit/jsdom/mocked-background coverage and manual checks. |
 | [CONTRACTS.md](CONTRACTS.md) | Frozen internal interfaces: core API and engine rules, timing bounds and presets, side panel test ids and messages, content script behavior, background worker, build. |
 | [DEVLOG.md](DEVLOG.md) | Chronological engineering log with decisions and verified milestones. |
+| [REQUESTS.md](REQUESTS.md) | Tracked checklist for the 2026-12-25 requested changes, step-by-step progress, observed verification results, and design rules to keep in future revisions. |
 
 ## Architecture decision records
 
@@ -20,16 +21,16 @@ Start with the project [README](../README.md) for the product overview, quick st
 
 ## Media
 
-Sanitized demo screenshots use a local fixture page and synthetic sample text; no real sites, accounts, or personal data:
+Sanitized demo screenshots use a local fixture page and synthetic sample text; no real sites, accounts, or personal or device data:
 
-- [Side panel](media/panel.png) — compact dark Timing Studio with text, slow-to-fast presets, logarithmic speed slider, plan card, and sticky transport dock.
-- [Paused HUD](media/paused-page.png) — paused mid-typing with the Continue control over a partially typed message field.
-- [Paused panel](media/paused-panel.png) — side panel while paused, showing **Continue**, live speed trim, and progress.
-- [Completed page](media/completed-page.png) — finished message typed exactly into the field.
+- [Side panel](media/panel.png) — compact warm-neutral side panel with paste text, pace card (Lightspeed-capable preset list, WPM/Duration, log speed slider, **Block keys while running**), plan card, collapsed Timeline, and transport dock with Start.
+- [Live session box](media/live-panel.png) — the side panel during a live paused session: top bar and everything except the small progress box are hidden; the dock shows paused status, locked target, **keys blocked** chip, progress, live speed trim, **Continue**, and Stop.
+- [Paused HUD](media/paused-page.png) — warm-neutral in-page HUD over a partially typed message field while paused, with **Continue** and Stop.
+- [Completed page](media/completed-page.png) — completed HUD after the exact synthetic message was typed into the field.
 
 ## Contributing notes
 
-- Read [CONTRACTS.md](CONTRACTS.md) and [SAFETY.md](SAFETY.md) before changing timing bounds, session phases, messages, or adapter behavior.
+- Read [CONTRACTS.md](CONTRACTS.md) and [SAFETY.md](SAFETY.md) before changing timing bounds, session phases, messages, or adapter behavior; update [REQUESTS.md](REQUESTS.md) with each requested change and step.
 - Keep `src/core` pure and deterministic: no DOM, Chrome APIs, clocks, randomness, or network.
-- Run `npm run verify` and `npm run test:e2e` before packaging; record only observed results in [DEVLOG.md](DEVLOG.md) and [COMPATIBILITY.md](COMPATIBILITY.md).
-- Never commit local absolute paths, raw logs or captures, personal or device identifiers, or secrets.
+- Run `npm run verify` and `npm run test:e2e` before packaging; record only observed results in [DEVLOG.md](DEVLOG.md), [REQUESTS.md](REQUESTS.md), and [COMPATIBILITY.md](COMPATIBILITY.md).
+- Never commit local absolute paths, raw logs or captures, personal or device identifiers, or secrets; screenshots must use synthetic fixture content only.

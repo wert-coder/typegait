@@ -45,6 +45,7 @@ describe('constants and presets', () => {
       'fast',
       'turbo',
       'warp',
+      'lightspeed',
       'careful',
       'distracted',
     ] as const) {
@@ -66,12 +67,16 @@ describe('constants and presets', () => {
     const distracted = byId.distracted!;
     const turbo = byId.turbo!;
     const warp = byId.warp!;
+    const lightspeed = byId.lightspeed!;
 
     expect(careful.targetWpm).toBeLessThan(average.targetWpm);
     expect(average.targetWpm).toBeLessThan(fast.targetWpm);
     expect(fast.targetWpm).toBeLessThan(turbo.targetWpm);
     expect(turbo.targetWpm).toBeLessThan(warp.targetWpm);
     expect(warp.targetWpm).toBe(1000);
+    expect(lightspeed.targetWpm).toBeGreaterThan(warp.targetWpm);
+    expect(lightspeed.targetWpm).toBeGreaterThan(2_000);
+    expect(lightspeed.mistakeRatePer100Chars).toBeLessThan(warp.mistakeRatePer100Chars);
     expect(distracted.targetWpm).toBeLessThan(average.targetWpm);
 
     expect(careful.mistakeRatePer100Chars).toBeLessThan(average.mistakeRatePer100Chars);
@@ -268,7 +273,7 @@ describe('getTimingIssues', () => {
     expect(
       getTimingIssues(
         cloneTiming({
-          targetWpm: 2000,
+          targetWpm: 10_000,
           targetDurationMs: 3_600_000,
           countdownSec: 15,
           mistakeRatePer100Chars: 10,
@@ -298,7 +303,9 @@ describe('getTimingIssues', () => {
 
   const scalarCases: Array<[keyof TimingConfig, number, RegExp]> = [
     ['targetWpm', 5, /targetWpm/],
-    ['targetWpm', 2001, /targetWpm/],
+    ['targetWpm', 9.99, /targetWpm/],
+    ['targetWpm', 10001, /targetWpm/],
+    ['targetWpm', 10_000.01, /targetWpm/],
     ['targetWpm', Number.NaN, /targetWpm/],
     ['targetDurationMs', 100, /targetDurationMs/],
     ['targetDurationMs', 4_000_000, /targetDurationMs/],
@@ -363,7 +370,7 @@ describe('getTimingIssues', () => {
 
   it('reports multiple issues at once and rejects missing configs', () => {
     const issues = getTimingIssues(
-      cloneTiming({ targetWpm: 2500, pauseScale: 10, rhythmVariation: -3 }),
+      cloneTiming({ targetWpm: 10_001, pauseScale: 10, rhythmVariation: -3 }),
     );
     expect(issues.length).toBeGreaterThanOrEqual(3);
     expect(() => getTimingIssues(null as unknown as TimingConfig)).not.toThrow();
@@ -374,7 +381,26 @@ describe('getTimingIssues', () => {
     expect(getTimingIssues(cloneTiming({ mode: 'wpm', targetDurationMs: 1 })).join(' ')).toMatch(
       /targetDurationMs/,
     );
-    expect(getTimingIssues(cloneTiming({ mode: 'duration', targetWpm: 2500 })).join(' ')).toMatch(
+    expect(getTimingIssues(cloneTiming({ mode: 'duration', targetWpm: 10_001 })).join(' ')).toMatch(
+      /targetWpm/,
+    );
+  });
+
+  it('validates the keyboard lock toggle', () => {
+    expect(getTimingIssues(cloneTiming({ lockKeyboard: true }))).toEqual([]);
+    expect(getTimingIssues(cloneTiming({ lockKeyboard: false }))).toEqual([]);
+    expect(
+      getTimingIssues(cloneTiming({ lockKeyboard: 'yes' as unknown as boolean })).join(' '),
+    ).toMatch(/lockKeyboard/);
+    expect(
+      getTimingIssues(cloneTiming({ lockKeyboard: undefined as unknown as boolean })).join(' '),
+    ).toMatch(/lockKeyboard/);
+  });
+
+  it('accepts the 10,000 WPM ceiling and rejects values just above it', () => {
+    expect(getTimingIssues(cloneTiming({ mode: 'wpm', targetWpm: 10_000 }))).toEqual([]);
+    expect(getTimingIssues(cloneTiming({ mode: 'duration', targetWpm: 10_000 }))).toEqual([]);
+    expect(getTimingIssues(cloneTiming({ mode: 'wpm', targetWpm: 10_001 })).join(' ')).toMatch(
       /targetWpm/,
     );
   });

@@ -2,47 +2,56 @@
 
 **Private, local-only typing into one locked field — human-paced or Instant, verified character by character.**
 
-Typegait is a Chromium (Manifest V3) extension. Paste text into the compact toolbar popup, choose a pace, click **Start**, then click the field you want typed into during the countdown. One field is locked and receives the exact text — with realistic rhythm, pauses, typos, backspaces, corrections, and rewinds when pacing normally, or at copy-paste speed with **Instant** — while every edit is read back and verified.
+Typegait is a Manifest V3 extension for Chromium browsers. Paste text into the compact toolbar popup, choose a pace, click **Start**, then click the target field during the countdown. Typegait locks that one field, types the text with realistic rhythm, pauses, typos, backspaces, corrections, and rewinds — or at copy-paste speed with **Instant** — and verifies every edit by reading the field back.
 
-**Current release: v0.3.1** (engine 1.3.0) · locally verified · private repository, not published to a browser store. `npm run package` builds `release/typegait-0.3.1.zip`.
+**Release:** v0.3.1 (engine 1.3.0) · locally verified on 2026-12-25 · private repository, not published to a browser store. `npm run package` produces `release/typegait-0.3.1.zip`.
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/media/panel.png" width="300" alt="Typegait editor: paste text, choose Instant or a human pace, review the plan, and Start"><br>
-      <sub><b>Editor</b> — paste, pace (including Instant), Start. Opens as a compact toolbar popup; the side panel shows the same view.</sub>
+      <sub><b>Editor</b> — compact toolbar popup (the same view is available in the optional side panel); Instant is in the preset list and the plan card sits in the dock.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/media/live-panel.png" width="300" alt="Typegait UI collapsed to one small live progress box while typing"><br>
-      <sub><b>Live session</b> — the surface collapses to one progress box until the session ends.</sub>
+      <img src="docs/media/live-panel.png" width="300" alt="Typegait editor collapsed to one compact live progress box while typing"><br>
+      <sub><b>Live session</b> — the editor collapses to one progress box until the session ends; the popup shrinks to fit it.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/media/paused-page.png" width="320" alt="Paused warm-neutral Typegait HUD with Continue over a partially typed message field"><br>
-      <sub><b>On the page</b> — pause/resume/stop from the compact HUD.</sub>
+      <img src="docs/media/paused-page.png" width="320" alt="Paused Typegait HUD with Continue over a partially typed message field"><br>
+      <sub><b>In-page HUD</b> — Pause, Continue, and Stop stay available on the page while a session is live.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/media/completed-page.png" width="320" alt="Completed HUD after the exact message was typed into the field"><br>
-      <sub><b>Completed</b> — exact text verified, field released.</sub>
+      <sub><b>Completed</b> — exact text verified; the field is released.</sub>
     </td>
   </tr>
 </table>
 
-## What's new in v0.3.1
+All screenshots use a local synthetic fixture page and invented sample text; no real sites, accounts, or personal data are shown.
 
-- **Compact toolbar popup.** Clicking the toolbar icon now opens a 380px popup instead of a full-height side panel. While a session is counting down, typing, or paused, the popup shrinks to the small live progress dock; terminal phases restore the full editor. The side panel remains available from Chrome's side panel picker with per-tab session targeting.
-- **Instant preset.** Runs the full deterministic plan — mistakes, backspaces, corrections, rewinds, and pauses — at copy-paste speed. Every operation keeps its guards and read-back verification. Work is sliced into short batches that yield through `MessageChannel`, so browser timer throttling in background tabs does not pace it. The plan card shows **Instant copy-paste** instead of a WPM readout.
-- **Sessions survive tab and window switches.** Each tab keeps its own session. Switching tabs or windows, focusing the side panel, or hiding the page no longer aborts typing in the original field. Closing or navigating the owning tab still ends it. Each tab's side panel reattaches to its own session (`sidepanel.html?tabId=…`).
-- **Shorter panel that collapses once execution starts.** The plan readout moved into the transport dock; the full editor collapses to a single compact progress box during countdown, active typing, and pause, then returns when the session ends.
-- **Release refresh.** Version `0.3.1` is aligned across the manifest, package metadata, zip, README, and documentation; the core engine/algorithm is frozen at `1.3.0`.
+## Key properties
 
-## Why Typegait
+- **One exact field, fail-closed.** A session locks exactly one DOM field; there is no any-field or unsafe mode. Focus drift, caret movement, target loss, unexpected input, owning-tab close or navigation, and verification mismatches stop the session. **Continue** is offered only after a recoverable safety-guard abort, re-verifies the same locked field, and never runs automatically.
+- **Human-paced or Instant.** Choose **Instant** to run the complete deterministic plan at zero delay, a preset from **Careful** (36 WPM) through **Lightspeed** (6,000 WPM), or a custom target from 10 to 10,000 WPM or a total duration. Seeded plans are deterministic: the same text, timing, seed, toggles, and pins produce the same operations.
+- **Compact toolbar popup.** The toolbar action opens a 380px popup that shrinks to a single progress dock while a session is live and restores the full editor when the session ends. The same UI remains available as an optional per-tab Chrome side panel.
+- **Per-tab sessions.** Switching tabs or windows, focusing the extension UI, or hiding the page does not stop typing in the owning tab. Closing or navigating the owning tab remains a hard abort for that tab only.
+- **Local and private by design.** No network requests, telemetry, remote code, or storage of pasted text or page content.
 
-- **One exact field, fail closed.** A session locks exactly one DOM field. There is no any-field or unsafe mode. Focus moving to another element, caret drift, target loss, tab close or navigation, unexpected input, and verification mismatches stop the session. Nothing resumes automatically; **Continue** is offered only after a recoverable safety-guard abort, re-verifies the exact locked field first, and is never automatic.
-- **Instant or human-paced.** Pick **Instant** for the full plan at zero delay, a preset from **Careful** (36 WPM) through **Lightspeed** (6,000 WPM), or any custom target from 10 to 10,000 WPM or a total duration. Seeded plans are deterministic: the same text, timing, seed, toggles, and pins produce the same operations.
-- **Built to stay out of the way.** The toolbar popup is paste → pace → Start with secondary controls in quiet disclosures. During a live session it shrinks to one progress box with Pause/Continue, live speed trim, and Stop.
-- **Local and private by construction.** No network requests, telemetry, remote code, or storage of pasted text or page content.
+## Release notes
+
+### v0.3.1
+
+- **Toolbar popup surface.** Clicking the toolbar icon opens the manifest-declared `popup.html` instead of a full-height side panel. During countdown, active typing, and pause, the popup collapses to the live dock (under 320px); terminal phases restore the 580px editor.
+- **Instant preset in the popup.** The pace selector includes **Instant** (`Instant · copy-paste speed`), with an explanatory hint and an **Instant copy-paste** plan chip instead of a WPM readout.
+- **Release alignment.** Extension version `0.3.1` is synchronized across `package.json`, `package-lock.json`, `public/manifest.json`, the packaged zip, README, and documentation. Engine and algorithm remain `1.3.0`.
+
+### Included from v0.3.0
+
+- **Instant execution.** Runs the full deterministic plan at zero delay in batches bounded by 8 ms or 400 operations, yielding through `MessageChannel` (fallback `setTimeout(0)`), with per-operation guards and read-back verification.
+- **Per-tab session persistence.** Sessions survive tab and window switches and page visibility changes. Only ids (`tabId`, `windowId`, `sessionId`) are persisted in `chrome.storage.session`; latest states remain in worker memory.
+- **Live-session dock.** Top bar, workspace, and plan readout collapse into one compact progress/transport box during running phases.
 
 ## Quick start
 
@@ -54,110 +63,137 @@ npm run build
 ```
 
 1. Open `chrome://extensions`, enable **Developer mode**, and choose **Load unpacked** → `dist/`.
-2. Pin Typegait and click its icon to open the compact popup. (The same UI is also available as an optional, per-tab Chrome side panel from the side panel picker.)
-3. `npm run package` builds `release/typegait-0.3.1.zip` with the extension files at the archive root. `dist/`, `release/`, and test output are generated locally and not committed.
+2. Pin Typegait and click its icon to open the compact popup. If you prefer a persistent surface, open the same UI as a Chrome side panel from the browser's side panel menu.
+3. Rebuild and reload the unpacked extension at `chrome://extensions` after local changes.
+
+To build a distributable archive:
+
+```sh
+npm run package
+```
+
+This creates `release/typegait-0.3.1.zip` with the extension files at the archive root. `dist/`, `release/`, and test output are generated locally and not committed.
 
 ## Usage
 
+### Basic workflow
+
 1. **Paste text** into the popup (up to 50,000 characters). Character, word, and line counts update live; **Seed** is in a disclosure.
-2. **Set the pace** with the profile selector, the WPM field/slider (10–10,000 WPM), or **Duration**. Choose **Instant** for copy-paste speed. **Block keys while running** is on by default; countdown, mistake/rewind rates, and pause scale live in **Randomness & pauses**; delay ranges live in **Advanced timing**.
+2. **Set the pace** with the profile selector, the WPM field or slider (10–10,000 WPM), or **Duration**. Choose **Instant** for copy-paste speed. **Block keys while running** is on by default; countdown, mistake and rewind rates, and pause scale live in **Randomness & pauses**; delay ranges live in **Advanced timing**.
 3. **Review the plan.** The plan card in the dock shows ETA, active WPM or **Instant copy-paste**, mistakes, rewinds, characters, words, steps, and feasibility. **Timeline** lets you toggle events and pin pause delays.
 4. **Click Start**, then click the target field during the countdown and leave focus there.
-5. **Control the session.** At countdown zero the focused field is captured, validated, and locked. The panel collapses to its progress box and a compact HUD appears on the page. Use **Pause**/**Continue** and **Stop** in either, or:
+5. **Control the session.** At countdown zero, the focused field is captured, validated, and locked. The editor collapses to its progress dock and an in-page HUD appears. Use **Pause**/**Continue** and **Stop** from the popup, side panel, or HUD. Clicking into the page closes the popup; the HUD and keyboard shortcuts remain available, and reopening the popup restores the current session state.
    - **Alt+Shift+P** pauses or continues.
    - **Alt+Shift+X** stops immediately.
-   - Rebinding is available at `chrome://extensions/shortcuts`; on macOS, Alt is Option.
-6. **Completion and recovery.**
-   - **Completed:** the typed segment equals the pasted text exactly at the locked caret; existing text before and after the caret is preserved and verified.
-   - **Error:** capture or preflight rejection (password, non-editable, unsupported newline, `maxLength` overflow, non-collapsed selection, hidden target) ends in phase `error` with zero edits.
-   - **Guard abort:** focus moved, caret drifted, input was detected with keyboard lock off, or verification failed. Partial edits stay. Panel and HUD offer **Continue** only when the abort is resumable. Restore the field to the typed prefix and focus/caret, then click **Continue**; Typegait re-checks the same locked field and either finishes or refuses safely with no further edits. **Continue is never automatic.**
-   - **Not resumable:** user **Stop**, the emergency shortcut, tab close, navigation, capture errors, and completion. Start a new session after fixing the field.
+   - Shortcuts can be rebound at `chrome://extensions/shortcuts`; on macOS, Alt is Option.
+
+### Completion, errors, and recovery
+
+- **Completed.** The typed segment equals the pasted text exactly at the locked caret. Existing text before and after the caret is preserved and verified; the field is released.
+- **Error.** Capture or preflight rejection (password field, non-editable target, unsupported newline, `maxLength` overflow, non-collapsed selection, hidden target) ends in phase `error` with zero edits.
+- **Guard abort.** Focus moved, caret drifted, unexpected input was detected with keyboard lock off, or verification failed. Partial edits stay. The popup and HUD offer **Continue** only when the abort is resumable. Restore the field to the typed prefix and focus or caret, then click **Continue**; Typegait re-checks the same locked field and either finishes the remaining operations or refuses safely with no further edits. **Continue is never automatic.**
+- **Not resumable.** User **Stop**, the emergency shortcut, owning-tab close or navigation, capture errors, and completion are terminal. Fix or clear the field and start a new session.
 
 ### Sessions across tabs and windows
 
-- Each tab runs its own session. Switching tabs or windows, focusing the side panel, or hiding the page does not stop typing in the owning tab; the original field keeps receiving verified edits.
-- The background service worker tracks live sessions per tab in memory and persists only ids (`tabId`, `windowId`, `sessionId`) as a JSON array under `typegait.activeSession` in `chrome.storage.session`. Per-tab side panels point at `sidepanel.html?tabId=<id>` and rehydrate from the content script (or the background's cached terminal state).
-- Closing or navigating the owning tab still hard-aborts that session and notifies extension pages. Other tabs' sessions are unaffected.
-- Keyboard commands go to the active tab's session, or to the sole live session when only one exists.
+- Each tab maintains its own session state. Switching tabs or windows, focusing the popup or side panel, or hiding the page does not stop typing in the owning tab; the original field continues to receive verified edits.
+- The background service worker tracks live sessions per tab in memory and persists only ids (`tabId`, `windowId`, `sessionId`) as a JSON array under `typegait.activeSession` in `chrome.storage.session`.
+- Each tab's optional side panel targets and hydrates its own tab (`sidepanel.html?tabId=<id>`). The popup targets the active `http`/`https` tab and rehydrates through the content script, with the worker's memory-only cached terminal state as fallback.
+- Closing or navigating the owning tab hard-aborts that session and notifies extension pages. Other tabs' sessions are unaffected.
+- Keyboard commands go to the sole live session when exactly one exists; otherwise they go to the active tab.
 
-### Field support at a glance
+### Field support
 
 | Target | Support | Notes |
 | --- | --- | --- |
 | `<input>` types `text`, `search`, `email`, `url`, `tel`; `<textarea>` | Supported | Existing content is preserved around the locked collapsed caret. Email is verified by value only. Textarea supports LF newlines. |
 | Plain inline `contenteditable` | Best-effort | Single-line plain inline editing host with a collapsed caret; strict text and caret verification. |
 | Existing content in a supported field | Supported | Never cleared; the whole field is verified as `prefix + typed text + suffix`. |
-| Password, disabled/read-only/`aria-disabled`, non-editable, unsupported input types | Rejected | Capture/preflight rejection: phase `error`, zero edits. |
+| Password, disabled/read-only/`aria-disabled`, non-editable, unsupported input types | Rejected | Capture or preflight rejection: phase `error`, zero edits. |
 | Non-collapsed selection, rich/multiline/nested `contenteditable`, newlines outside `<textarea>`, `maxLength` overflow | Rejected | Before the first edit, phase `error`. |
 | Iframes, fields in shadow roots, canvas editors, browser chrome, `file://` pages | Unsupported | Out of reach or out of scope. |
 
-Full matrix: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Safety design and abort codes: [docs/SAFETY.md](docs/SAFETY.md).
+See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the full support matrix and [docs/SAFETY.md](docs/SAFETY.md) for the safety design and abort codes.
 
 ## Safety model
 
-- **Exactness is verified, never assumed.** Each edit is read back synchronously and compared with the expected whole field and caret. A mismatch aborts instead of overwriting or retrying.
+- **Exactness is verified, never assumed.** Each edit is read back synchronously and compared with the expected whole field and caret. A mismatch aborts instead of overwriting, retrying, or moving to another field.
 - **Capture rejection differs from runtime abort.** Ineligible targets end in `error` with zero edits; violations after lock end in `aborted`.
-- **Continue is narrow and explicit.** Only guard-originated aborts retain a recovery snapshot. **Continue** re-verifies the same element as connected, visible, editable, focused, with the exact expected value and caret/selection. Any mismatch clears the snapshot and stays `aborted` with no edit. User Stop, supervisor aborts, navigation, capture errors, and completion are never resumable.
-- **Keyboard lock is page-level.** It cancels trusted `keydown` events delivered to the page while a live session has lock enabled. Browser/OS shortcuts, keys typed while browser UI has focus, page capture listeners registered earlier, and non-keyboard input (paste, drop, IME, scripted changes) are not blocked and remain guarded.
+- **Continue is narrow and explicit.** Only guard-originated aborts retain a recovery snapshot. **Continue** re-verifies that the same element is connected, visible, editable, focused, and at the expected value and caret/selection. Any mismatch clears the snapshot and stays `aborted` with no edit. User Stop, supervisor aborts, navigation, capture errors, and completion are never resumable.
+- **Keyboard lock is page-level.** When enabled, trusted `keydown` events delivered to the page are cancelled during countdown, active typing, and pause. Browser and OS shortcuts, keys typed while browser UI has focus, earlier page capture listeners, and non-keyboard input (paste, drop, IME, scripted changes) are outside this boundary and remain guarded by aborts.
+- **Instant shares the safety path.** Every Instant operation still runs the same field guards and read-back verification as timed typing; only pacing changes.
 
 ## Permissions and privacy
 
-| Manifest entry | Why Typegait needs it |
+| Manifest entry | Purpose |
 | --- | --- |
-| `action.default_popup` (`popup.html`) | The toolbar icon opens this compact 380px popup. It shrinks to the live dock while a session runs and closes naturally when you click the page. |
-| `sidePanel` | Keeps the same UI available as an optional per-tab Chrome side panel (each tab's panel targets `sidepanel.html?tabId=<id>`). |
-| `storage` | Stores only the ids-only session records (JSON array of `{ tabId, windowId, sessionId }`) under `typegait.activeSession` in `chrome.storage.session`, so the worker can route commands and restore supervision after suspension. No pasted text, page content, field values, plans, or URLs are stored. |
+| `action.default_popup` (`popup.html`) | The toolbar icon opens the compact 380px popup. It collapses to the live dock while a session runs and closes when you click the page. |
+| `sidePanel` | Keeps the same UI available as an optional per-tab Chrome side panel. Each tab's panel targets `sidepanel.html?tabId=<id>`. |
+| `storage` | Stores only ids-only session records (a JSON array of `{ tabId, windowId, sessionId }`) under `typegait.activeSession` in `chrome.storage.session`, so the worker can route commands and restore supervision after suspension. No pasted text, page content, field values, plans, or URLs are stored. |
 | `scripting` | Injects the content script on demand into the selected tab. There is no always-on content script. |
 | `host_permissions` (`http://*/*`, `https://*/*`) | Allows on-demand injection and messaging on normal web pages. Browser pages and `file://` URLs are excluded. |
-| `commands` | Declares the default Alt+Shift+P and Alt+Shift+X shortcuts. |
+| `commands` (manifest key, not a permission) | Declares the default Alt+Shift+P and Alt+Shift+X shortcuts. |
 
-Pasted text, generated plans, and typed content live only in memory in the popup/side panel and content script; background tracking and cached latest state live only in worker memory. Typegait does not request the `tabs` permission, makes no network requests, uses no remote code, and has no analytics or accounts. See [ADR-0004](docs/ADR/0004-extension-permissions-and-privacy.md).
+Pasted text, generated plans, and typed content live only in memory in the popup or side panel and the content script; background tracking and cached latest state live only in worker memory. Typegait does not request the `tabs` permission, makes no network requests, uses no remote code, and has no analytics or accounts. See [ADR-0004](docs/ADR/0004-extension-permissions-and-privacy.md).
 
-## Development and verification
+## Development
 
-The E2E suite needs a Playwright Chromium build: `npx playwright install chromium` (or set `CHROMIUM_EXECUTABLE`).
+The end-to-end suite requires a Playwright Chromium build: run `npx playwright install chromium` (or set `CHROMIUM_EXECUTABLE`).
 
 | Command | Purpose |
 | --- | --- |
-| `npm run build` | Bundle the popup/side-panel UI, content script, and background worker into `dist/`. |
-| `npm run typecheck` | TypeScript compiler with `--noEmit`. |
-| `npm test` | Vitest unit/integration suite. |
+| `npm run build` | Bundle the popup/side-panel UI, content script, and background worker into `dist/`, and copy static assets. |
+| `npm run typecheck` | Run the TypeScript compiler with `--noEmit`. |
+| `npm test` | Run the Vitest unit and integration suite. |
 | `npm run test:e2e` | Build, then run the Playwright Chromium suite against the unpacked extension. |
-| `npm run verify` | Typecheck, unit tests, then build. |
+| `npm run verify` | Run typecheck, unit tests, then build. |
 | `npm run package` | Build, then zip `dist/` into `release/typegait-<version>.zip`. |
 
-Observed locally on 2026-12-25 for v0.3.1: `npm run verify` passed (strict typecheck, **384 Vitest tests in 18 files**, build); `npm run test:e2e` passed **25 Playwright tests in 5 spec files** (3.6 minutes); `npm run package` produced `release/typegait-0.3.1.zip` (72.4 KB). Design decisions and limits are documented as ADRs and current-state docs; observed coverage and remaining manual checks are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), with the chronological evidence record in [docs/DEVLOG.md](docs/DEVLOG.md).
+Observed locally on 2026-12-25 for v0.3.1: `npm run verify` passed (strict typecheck, **384 Vitest tests in 18 files**, build); `npm run test:e2e` passed **25 Playwright tests in 5 spec files** (3.6 minutes); `npm run package` produced `release/typegait-0.3.1.zip` (72.4 KB, 12 archive entries). Observed coverage and remaining manual checks are listed in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); the chronological evidence record is in [docs/DEVLOG.md](docs/DEVLOG.md).
+
+### Architecture
+
+Typegait has four runtime pieces:
+
+1. **Popup and side-panel UI** (`src/sidepanel`, Preact + TypeScript) hosts the Timing Studio, generates and validates plans, and sends session commands.
+2. **Background service worker** (`src/background`) tracks per-tab sessions, sets optional per-tab side panel targets, routes keyboard commands, supervises owning-tab close/navigation, and answers state queries.
+3. **Content script** (`src/content`) is injected on demand, locks the field, owns the timed scheduler or Instant loop, guards, DOM adapters, keyboard lock, resume snapshot, verification, and in-page HUD.
+4. **Core engine** (`src/core`) is pure and deterministic: normalization, timing validation, presets, event generation, jitter, solver, replay, and validation. It has no DOM, Chrome APIs, clocks, or randomness.
+
+Plans are generated and validated in the UI, sent in `TG_ARM`, and executed by the content script. Only the content script edits page DOM; the background worker never touches page DOM. Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Project layout
 
 | Path | Responsibility |
 | --- | --- |
-| `src/core/` | Pure deterministic engine (1.3.0): normalization, stats, presets, instant plan solving, human jitter, variance-preserving solver, replay/validation. No DOM, Chrome APIs, clocks, or randomness. |
+| `src/core/` | Pure deterministic engine (`1.3.0`): normalization, stats, presets, Instant plan solving, human jitter, variance-preserving solver, replay, validation. |
 | `src/content/` | Injected content script: bootstrap, open-shadow-root HUD, session controller (timed and Instant loops), keyboard lock, guards, resumable-abort snapshot, adapters, read-back verification. |
-| `src/sidepanel/` | Preact + TypeScript popup/side-panel UI: paste-to-Start editor, disclosures, plan card in dock, live collapse, live speed trim, per-tab hydration and state sequencing. |
-| `src/background/` | MV3 service worker: per-tab side panel options (optional sidebar), per-tab session map and ids-only persistence, tab close/navigation supervision, command routing, `TG_GET_STATE` cache. |
+| `src/sidepanel/` | Preact + TypeScript popup and side-panel UI: paste-to-Start editor, disclosures, plan card in the dock, live collapse, live speed trim, per-tab hydration, state sequencing. |
+| `src/background/` | MV3 service worker: optional per-tab side panel options, per-tab session map, ids-only persistence, owning-tab supervision, command routing, `TG_GET_STATE` cache. |
 | `src/shared/` | Message protocol, session phases, abort reasons, and storage key. |
 | `tests/` | Vitest suites (`core`, `content`, `background`, `sidepanel`) and Playwright E2E (`e2e`). |
-| `docs/` | Plan, architecture, safety, compatibility, contracts, ADRs, log, requests, screenshots. |
+| `docs/` | Plan, architecture, safety, compatibility, contracts, ADRs, engineering log, requests, and screenshots. |
 
 ## Documentation
 
 - [docs/README.md](docs/README.md) — documentation index and release status.
-- [docs/PLAN.md](docs/PLAN.md) — scope, milestones, acceptance criteria, roadmap.
-- [docs/SAFETY.md](docs/SAFETY.md) — lock lifecycle, guards, abort codes, keyboard lock, Continue, limitations.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, data flow, popup/sidepanel surfaces, Instant execution, multi-tab sessions, build.
+- [docs/PLAN.md](docs/PLAN.md) — scope, milestones, acceptance criteria, and roadmap.
+- [docs/SAFETY.md](docs/SAFETY.md) — lock lifecycle, guards, abort codes, keyboard lock, Continue, and limitations.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, data flow, popup and side-panel surfaces, Instant execution, multi-tab sessions, and build.
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) — support matrix and observed verification coverage.
 - [docs/CONTRACTS.md](docs/CONTRACTS.md) — frozen internal interfaces.
-- [docs/DEVLOG.md](docs/DEVLOG.md) · [docs/REQUESTS.md](docs/REQUESTS.md) — chronological log and tracked change history.
-- ADRs: [0001 name/scope](docs/ADR/0001-product-name-and-scope.md) · [0002 browser-first core](docs/ADR/0002-browser-first-typescript-core.md) · [0003 exact-field lock](docs/ADR/0003-exact-field-lock-safety-default.md) · [0004 permissions/privacy](docs/ADR/0004-extension-permissions-and-privacy.md).
+- [docs/DEVLOG.md](docs/DEVLOG.md) · [docs/REQUESTS.md](docs/REQUESTS.md) — chronological engineering log and tracked change history.
+- ADRs: [0001 name and scope](docs/ADR/0001-product-name-and-scope.md) · [0002 browser-first core](docs/ADR/0002-browser-first-typescript-core.md) · [0003 exact-field lock](docs/ADR/0003-exact-field-lock-safety-default.md) · [0004 permissions and privacy](docs/ADR/0004-extension-permissions-and-privacy.md).
 
 ## Limitations
 
 - Chromium desktop only (Chrome and Edge). Cannot type into browser chrome, other applications, PDF viewers, the Web Store, iframes, fields inside shadow roots, or canvas editors.
 - `contenteditable` and framework-controlled editors are best-effort; strict verification aborts on mismatch. Newlines are supported only in `<textarea>`. `<input type="email">` is tracked by value only.
 - Typegait cannot stop page scripts from modifying the DOM asynchronously; it detects mismatches at guard points and aborts, but cannot prevent later changes after completion.
-- Human pacing is browser-timer based, not hard real time. Near 10,000 WPM, key delays sit at the 1 ms floor where timer resolution dominates; short texts may not be feasible at extreme targets, and the plan card reports the range.
-- **Instant** is not timer-paced: it slices work into short batches (bounded by 8 ms or 400 operations) and yields via `MessageChannel` (falling back to `setTimeout(0)`), so wall-clock duration depends on browser/CPU speed and field cost rather than a fixed ETA. Guards, read-back verification, pause/Continue, and Stop still run between or during batches. In background tabs, timers may still clamp; the content script's `MessageChannel` yield avoids timer pacing, but exact throughput depends on the browser.
-- Keyboard lock cannot intercept browser/OS shortcuts, keys typed while browser UI has focus, earlier capture-phase page listeners, or non-keyboard input such as paste, drop, IME, and scripted changes.
-- Automated E2E covers the fixture paths listed in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); remaining matrix rows rely on unit/jsdom/mocked-background tests or manual checks.
+- Human pacing is browser-timer based, not hard real time. Near 10,000 WPM, key delays sit at the 1 ms floor where timer resolution dominates; short texts may not be feasible at extreme targets, and the plan card reports the feasible range.
+- **Instant** is not timer-paced. Wall-clock duration depends on browser, CPU, and field cost rather than a fixed ETA; guards, read-back verification, pause/Continue, and Stop still run between or during batches. In background tabs, timers may still clamp; the `MessageChannel` yield avoids timer pacing, but exact throughput depends on the browser.
+- Keyboard lock cannot intercept browser or OS shortcuts, keys typed while browser UI has focus, earlier capture-phase page listeners, or non-keyboard input such as paste, drop, IME, and scripted changes.
+- Automated E2E covers the fixture paths listed in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Remaining matrix rows rely on unit, jsdom, or mocked-background tests, or manual checks.
 
 ## Disclaimer
 

@@ -2,7 +2,7 @@
 
 This file is the persistent, tracked checklist of every requested change. Entries are grouped by revision and updated step by step as work lands and is verified. Never include raw logs, local absolute paths, account names, or device data here.
 
-**Current status:** Revision 4 (compact toolbar popup surface, exposed Instant preset in the popup options, and v0.3.1 version/release/README/docs refresh) is complete and locally verified on 2026-12-25 on branch `feat/popup-surface`, awaiting explicit approval before merging to `main`. Revision 3 (Instant copy-paste mode, per-tab session persistence, shorter collapsing panel, and v0.3.0 version/release/README/docs refresh), Revision 2, and Revision 1 are complete and verified. All revisions ship together as the private, local-only v0.3.1 build (engine/algorithm 1.3.0); nothing is published to a browser store.
+**Current status:** Revision 4 (compact toolbar popup surface, exposed Instant preset in the popup options, and v0.3.1 version/release/README/docs refresh) is merged to `main` and locally verified on 2026-12-25. Revision 5 (professional README polish) is complete on branch `docs/polish-readme`, awaiting explicit approval before merging to `main`. Revision 3 (Instant copy-paste mode, per-tab session persistence, shorter collapsing panel, and v0.3.0 version/release/README/docs refresh), Revision 2, and Revision 1 are complete and verified. All revisions ship together as the private, local-only v0.3.1 build (engine/algorithm 1.3.0); nothing is published to a browser store.
 
 ## Revision 1 — Faster pacing, human jitter, keyboard lock, explicit Continue, and calm UI (2026-12-25)
 
@@ -245,6 +245,23 @@ Last run on 2026-12-25 before commit:
 - Documentation link scan — 13 markdown files, 133 relative links checked, 0 broken, all anchors resolved.
 - Stale-doc scan — current-state docs contain no stale `v0.3.0`/`0.3.0` current-behavior wording, old counts (385/30/24), old zip size (72.0 KB, 11 entries), or old `setPanelBehavior` action-click claims; remaining older-version mentions are dated historical entries in DEVLOG/REQUESTS and revision logs.
 - Privacy scan — no project-authored local absolute paths, raw logs, MAC addresses, private IPs, personal emails, tokens, or non-placeholder remote URLs in staged text files; matches limited to documented manifest host-permission placeholders (`http://*/*`, `https://*/*`) and third-party npm registry URLs in `package-lock.json`. Screenshots remain the synthetic-fixture images from Revision 3 (unchanged UI content; popup idle height is 580px vs the 699px side-panel capture).
+
+## Revision 5 — Professional README polish (2026-12-25)
+
+**Revision status: complete, awaiting explicit approval before merging to `main`.** Documentation-only change committed on branch `docs/polish-readme`; no code, tests, manifest, or release version changed.
+
+### Requested changes (Revision 5)
+
+- [x] Rewrite `README.md` as a professional, scannable project README with consistent terminology and structure: overview, screenshot grid, key properties, release notes for v0.3.1 and included v0.3.0 capabilities, quick start, usage (basic workflow, completion/errors/recovery, sessions across tabs, field support), safety model, permissions and privacy, development commands with observed verification, architecture summary, project layout, documentation links, limitations, and disclaimer.
+- [x] Remove casual/marketing phrasing and align every current-state claim with the implemented v0.3.1 build: compact toolbar popup primary surface with optional per-tab side panel, Instant preset in the popup profile list, 384 Vitest tests, 25 Playwright tests, 12-entry `release/typegait-0.3.1.zip` (72.4 KB), engine/algorithm `1.3.0`, and synthetic-fixture screenshots.
+- [x] Re-run documentation link, stale-claim, and privacy scans; update `docs/README.md` status text and `docs/DEVLOG.md`; commit on the feature branch and push the branch only.
+
+### Observed verification (Revision 5)
+
+- Documentation link scan — 13 markdown files, **134 relative links checked, 0 broken**, all anchors resolved.
+- Stale-claim scan — current-state README contains no stale `v0.3.0`/`0.3.0`/385/30/24/72.0 KB/11-entry or action-click-side-panel wording; version, popup, counts, zip, and engine claims match the merged v0.3.1 code and observed verification.
+- Privacy scan — no local absolute paths, raw logs, personal/device identifiers, tokens, or non-placeholder remote URLs in README; screenshots remain the synthetic-fixture images.
+- No code changed, so `npm run verify`, `npm run test:e2e`, and `npm run package` were not re-run; their last observed results for v0.3.1 remain recorded in Revision 4.
 
 ## Design rules to keep in future revisions
 

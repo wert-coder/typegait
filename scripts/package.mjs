@@ -54,7 +54,7 @@ async function main() {
   }
 
   // Sanity-check that the expected bundles were built.
-  const expected = ['background.js', 'content.js', 'sidepanel.js', 'sidepanel.html'];
+  const expected = ['background.js', 'content.js', 'sidepanel.js', 'sidepanel.html', 'popup.html'];
   const missing = [];
   for (const name of expected) {
     if (!(await exists(join(DIST, name)))) missing.push(`dist/${name}`);

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
-- **Version note:** Written for the initial v0.1.0 deliverable; the current extension release is v0.3.0 (engine 1.3.0). The browser-first decisions below remain in effect.
+- **Version note:** Written for the initial v0.1.0 deliverable; the current extension release is v0.3.1 (engine 1.3.0). The browser-first decisions below remain in effect.
 - **Related:** [PLAN.md](../PLAN.md), [ARCHITECTURE.md](../ARCHITECTURE.md), [CONTRACTS.md](../CONTRACTS.md), [ADR-0001](0001-product-name-and-scope.md)
 
 ## Context
@@ -16,7 +16,7 @@ The deterministic planning engine, however, should not be coupled to browser qui
 
 ## Decision
 
-1. Build the **Chromium Manifest V3 extension first** (initial release v0.1.0; current release v0.3.0, engine 1.3.0).
+1. Build the **Chromium Manifest V3 extension first** (initial release v0.1.0; current release v0.3.1, engine 1.3.0).
 2. Implement the core as **pure deterministic TypeScript** in `src/core` with the frozen API in [CONTRACTS.md](../CONTRACTS.md). The core uses no `Date`, `Math.random`, timers, DOM, Chrome APIs, or network.
 3. Keep planning and execution separate:
    - the side panel generates a `Plan` through the core;

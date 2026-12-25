@@ -11,6 +11,7 @@
  *   public/manifest.json   -> dist/manifest.json
  *   public/icons/*         -> dist/icons/*
  *   src/sidepanel/index.html -> dist/sidepanel.html
+ *   src/sidepanel/popup.html -> dist/popup.html
  *   src/sidepanel/styles.css -> dist/sidepanel.css (optional)
  *
  * No source maps are emitted or copied.
@@ -117,6 +118,9 @@ async function preflight() {
   if (!manifest.side_panel || manifest.side_panel.default_path !== 'sidepanel.html') {
     fail('public/manifest.json must declare side_panel.default_path "sidepanel.html"');
   }
+  if (!manifest.action || manifest.action.default_popup !== 'popup.html') {
+    fail('public/manifest.json must declare action.default_popup "popup.html"');
+  }
 
   // Icons referenced by the manifest must exist (run scripts/make-icons.mjs).
   const iconSet = new Set();
@@ -203,9 +207,11 @@ async function copyStatic() {
     copied.push(`dist/icons/${entry.name}`);
   }
 
-  // Side panel HTML + styles.
+  // Side panel + toolbar popup HTML + styles.
   await copyFile(join(ROOT, 'src/sidepanel/index.html'), join(DIST, 'sidepanel.html'));
   copied.push('dist/sidepanel.html');
+  await copyFile(join(ROOT, 'src/sidepanel/popup.html'), join(DIST, 'popup.html'));
+  copied.push('dist/popup.html');
 
   for (const file of OPTIONAL_FILES) {
     if (await exists(join(ROOT, file.src))) {

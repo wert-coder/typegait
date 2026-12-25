@@ -99,15 +99,23 @@ Built-in timing profiles (`PROFILE_PRESETS`, in declaration order):
 | `instant` | Instant | 10,000 (ignored) | Copy-paste speed: full deterministic plan with every delay set to zero; ignores speed, pauses, and pins |
 | `distracted` | Distracted | 42 | Slow and error-prone, with frequent rewinds and long pauses |
 
-`custom` is a side-panel-only profile state for edited timing; it is not an engine preset. The side panel sorts built-in presets slowest to fastest (Careful, Distracted, Casual, Average, Fast, Turbo, Warp, Lightspeed, Instant, then Custom), labels Instant as `Instant · copy-paste speed`, and edits target WPM anywhere in the validated 10–10,000 range. Editing the WPM or duration target, or switching mode, clears `instant`; editing randomness/pause knobs keeps it.
+`custom` is a UI-only profile state (popup/side panel) for edited timing; it is not an engine preset. The UI sorts built-in presets slowest to fastest (Careful, Distracted, Casual, Average, Fast, Turbo, Warp, Lightspeed, Instant, then Custom), labels Instant as `Instant · copy-paste speed`, and edits target WPM anywhere in the validated 10–10,000 range. Editing the WPM or duration target, or switching mode, clears `instant`; editing randomness/pause knobs keeps it.
 
-## Side panel
+## Popup and side panel
 
+- The toolbar action opens the manifest-declared `popup.html` (`action.default_popup`);
+  the same UI is copied to `sidepanel.html` for the optional per-tab side panel. The
+  background worker never calls `chrome.sidePanel.setPanelBehavior`.
+- `popup.html` carries `data-surface="popup"` on `<html>`: fixed 380px width, 580px
+  idle height with the workspace scrolling, and `height: auto` while `data-live="true"`
+  so Chrome shrinks the popup to the live dock (under 320px). Terminal phases restore
+  the 580px editor. `sidepanel.html` keeps the full-height panel viewport and hides the
+  editor in live phases, leaving the same compact dock at the top.
 - Preact + TypeScript, bundled into `dist/sidepanel.js`; compact warm-neutral light
   design matching the in-page HUD (page `#f4efe7`, surface `#fffdf9`, ink `#2b2622`,
   single terracotta accent `#bc4f2b`, green/amber/danger support tones; no external
   fonts or images).
-- `src/sidepanel/index.html` references `./sidepanel.css` and `./sidepanel.js`.
+- `src/sidepanel/index.html` and `src/sidepanel/popup.html` reference `./sidepanel.css` and `./sidepanel.js`.
 - All controls editable; profile select + timing inputs + advanced timing ranges.
   Secondary controls live in `<details>` disclosures (`seed-section`,
   `tuning-section`, `advanced-section`, `timeline-section`) but remain reachable and
@@ -139,8 +147,8 @@ Built-in timing profiles (`PROFILE_PRESETS`, in declaration order):
   `data-live="false"` and restore the full panel. The dock shows live speed trim only
   while live and the progress bar only while live or completed.
 - Per-tab hydration: reads `?tabId=<id>` from the panel URL (`readPanelTabId`). Start
-  targets that tab when it is a valid http(s) page, otherwise falls back to the active
-  http(s) tab. On mount and when the panel becomes visible with no session of its own, it
+  targets that tab when it is a valid http(s) page; the popup has no `tabId`, so it
+  falls back to the active http(s) tab (the page the user invoked it on). On mount and when the panel becomes visible with no session of its own, it
   queries the content script's `TG_GET_STATE` and, if unreachable, accepts only a cached
   terminal state from the background worker. `TG_STATE` is accepted only for the current
   session id from the owning tab. Commands go to the tab that owns the session.
@@ -174,7 +182,7 @@ Required `data-testid` attributes (contract minimum; the implementation also exp
 
 ## Content script
 
-- Injected programmatically by the side panel via `chrome.scripting.executeScript`.
+- Injected programmatically by the popup/side-panel UI via `chrome.scripting.executeScript`.
 - Idempotent initialization (ping first, or guard global flag).
 - Loads a HUD in an open shadow root on host `#typegait-hud-host`: a small warm-neutral
   progress box with `data-testid="hud"`, status `hud-status`, progress `hud-progress`,
@@ -282,10 +290,10 @@ Required `data-testid` attributes (contract minimum; the implementation also exp
 
 ## Background service worker
 
-- Opens the side panel when the extension action is clicked
-  (`setPanelBehavior({ openPanelOnActionClick: true })`). For each http(s) tab it sets
-  per-tab panel options `{ tabId, path: "sidepanel.html?tabId=<tabId>", enabled: true }`
-  on tab activation/update and on install/startup; failures are swallowed.
+- Leaves the toolbar popup to the manifest (`action.default_popup: "popup.html"`) and
+  never calls `setPanelBehavior`. For each http(s) tab it sets optional per-tab side
+  panel options `{ tabId, path: "sidepanel.html?tabId=<tabId>", enabled: true }` on tab
+  activation/update and on install/startup; failures are swallowed.
 - Tracks live sessions in an in-memory Map keyed by tab id plus a memory-only latest
   state cache per tab. Persists only an ids-only JSON array of `{ tabId, windowId,
   sessionId }` records under `SESSION_STORAGE_KEY` (`typegait.activeSession`) in
@@ -307,8 +315,12 @@ Required `data-testid` attributes (contract minimum; the implementation also exp
 
 ## Build
 
-- `scripts/build.mjs` bundles the three entry points and copies static assets to `dist/`.
+- `scripts/build.mjs` bundles the three entry points and copies static assets to `dist/`
+  (`sidepanel.html`, `popup.html`, `sidepanel.css`, `manifest.json`, icons); preflight
+  requires `side_panel.default_path: "sidepanel.html"` and
+  `action.default_popup: "popup.html"`.
 - Load unpacked from `dist/`.
-- `scripts/package.mjs` creates a zip under `release/` from `dist/`.
+- `scripts/package.mjs` creates a zip under `release/` from `dist/` and requires the
+  `popup.html` output alongside the bundles and `sidepanel.html`.
 - `scripts/make-icons.mjs` generates the toolbar/extension PNG icons in `public/icons/`
   using only Node built-ins and no PNG metadata.

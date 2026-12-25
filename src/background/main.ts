@@ -2,8 +2,9 @@
  * Typegait background service worker (bundled as an IIFE to dist/background.js).
  *
  * Responsibilities:
- * - Open the side panel when the extension action icon is clicked, with a
- *   per-tab panel path so each tab shows its own session state.
+ * - Point each http(s) tab's optional side panel at its own path so each tab
+ *   shows its own session state. The toolbar action opens the compact
+ *   popup.html surface declared in the manifest.
  * - Route keyboard commands to the session that owns the active tab, the sole
  *   live session, or the active tab.
  * - Track every live session (one per tab, in memory and in
@@ -329,23 +330,6 @@ function handleTabUpdated(tabId: number, changeInfo: chrome.tabs.TabChangeInfo):
   });
 }
 
-/** Keeps the action icon wired to open the side panel. Safe to call repeatedly. */
-function configureSidePanel(): void {
-  if (typeof chrome === 'undefined') return;
-  try {
-    const sidePanel = chrome.sidePanel;
-    if (!sidePanel || typeof sidePanel.setPanelBehavior !== 'function') return;
-    const result: unknown = sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
-    if (result && typeof (result as Promise<void>).catch === 'function') {
-      (result as Promise<void>).catch(() => {
-        // The side panel API can briefly reject right after install; retried on startup.
-      });
-    }
-  } catch {
-    // Side panel API unavailable in this browser build; ignore.
-  }
-}
-
 /**
  * Points the tab's side panel at sidepanel.html?tabId=<id> so each tab can
  * show its own session after switches. Only http(s) tabs are touched; every
@@ -424,15 +408,11 @@ function handleGetStateRequest(
   });
 }
 
-configureSidePanel();
-
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onInstalled?.addListener(() => {
-    configureSidePanel();
     void syncAllTabSidePanels();
   });
   chrome.runtime.onStartup?.addListener(() => {
-    configureSidePanel();
     void syncAllTabSidePanels();
   });
 

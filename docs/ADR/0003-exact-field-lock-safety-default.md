@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
-- **Version note:** Written for the initial browser release; the current extension release is v0.3.0 (engine 1.3.0). Decision 4 was amended on 2026-12-25 (explicit, never-automatic Continue after a resumable safety-guard abort; optional keyboard-lock mode). Decisions 3, 4, and 6 were amended on 2026-12-25 for Revision 3: switching tabs/windows or hiding the page no longer aborts an active session; closing or navigating the owning tab stays terminal; `contenteditable` stays single-line only.
+- **Version note:** Written for the initial browser release; the current extension release is v0.3.1 (engine 1.3.0). Decision 4 was amended on 2026-12-25 (explicit, never-automatic Continue after a resumable safety-guard abort; optional keyboard-lock mode). Decisions 3, 4, and 6 were amended on 2026-12-25 for Revision 3: switching tabs/windows or hiding the page no longer aborts an active session; closing or navigating the owning tab stays terminal; `contenteditable` stays single-line only.
 - **Related:** [SAFETY.md](../SAFETY.md), [PLAN.md](../PLAN.md), [COMPATIBILITY.md](../COMPATIBILITY.md), [CONTRACTS.md](../CONTRACTS.md)
 
 ## Context

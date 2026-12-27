@@ -155,16 +155,26 @@ export class InputLikeAdapter implements FieldAdapter {
     }
     const max = this.el.maxLength;
     if (typeof max === 'number' && max >= 0) {
-      let added = 0;
+      // Track the peak length across every op, not just the final net length:
+      // a typo that is corrected later can temporarily exceed maxLength.
+      let length = Math.max(0, this.el.value.length);
+      let peak = length;
       for (const op of plan.ops) {
-        if (op.kind === 'type') added += op.text.length;
-        else if (op.kind === 'backspace') added -= 1;
+        if (op.kind === 'type') {
+          length += op.text.length;
+          if (length > peak) peak = length;
+        } else if (op.kind === 'backspace') {
+          length = Math.max(0, length - 1);
+        }
       }
-      const finalLength = this.el.value.length + added;
-      if (finalLength > max) {
+      if (peak > max) {
+        const needed =
+          peak > length
+            ? `up to ${peak} characters at its peak`
+            : `${length}`;
         throw new TargetRejection(
           'unsupported-target',
-          `This field has a maximum length of ${max} characters, but the plan needs ${finalLength}.`,
+          `This field has a maximum length of ${max} characters, but the plan needs ${needed}.`,
         );
       }
     }

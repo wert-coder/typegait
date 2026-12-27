@@ -16,7 +16,7 @@ import {
   lastAtomLength,
   planHasLineBreak,
 } from '../../src/content/dom';
-import { addContentEditable, addInput, addTextarea, cleanupDom, makePlan, replayOps, setCaretInEditable, typeOp } from './helpers';
+import { addContentEditable, addInput, addTextarea, backspaceOp, cleanupDom, makePlan, replayOps, setCaretInEditable, typeOp } from './helpers';
 
 function installExecCommand(
   impl: (commandId: string, showUI?: boolean, value?: string) => boolean,
@@ -281,6 +281,31 @@ describe('InputLikeAdapter capture and preflight', () => {
     expect(rejection.reasonCode).toBe('unsupported-target');
     expect(rejection.message).toMatch(/maximum length of 6/i);
     expect(input.value).toBe('abc');
+  });
+
+  it('rejects plans whose peak length exceeds maxlength even when the final text fits', () => {
+    const input = addInput();
+    input.maxLength = 5;
+    const adapter = newAdapter(input);
+    // Typing "Hellox", then correcting the stray "x" with a backspace:
+    // the final text "Hello" is 5 chars, but the intermediate peak is 6.
+    const plan = makePlan(
+      [
+        typeOp('H', 5),
+        typeOp('e', 5),
+        typeOp('l', 5),
+        typeOp('l', 5),
+        typeOp('o', 5),
+        typeOp('x', 5),
+        backspaceOp(5),
+      ],
+      'Hello',
+    );
+    const rejection = expectRejection(() => adapter.preflight(plan));
+    expect(rejection.reasonCode).toBe('unsupported-target');
+    expect(rejection.message).toMatch(/maximum length of 5/i);
+    expect(rejection.message).toMatch(/up to 6 characters at its peak/i);
+    expect(input.value).toBe('');
   });
 });
 

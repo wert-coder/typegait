@@ -961,6 +961,31 @@ describe('target capture and plan preflight errors', () => {
     expect(input.value).toBe('ab');
   });
 
+  it('errors with unsupported-target when a corrected typo peaks above maxlength', async () => {
+    const input = focusedInput();
+    input.maxLength = 5;
+    // Typing "Hellox" then backspacing: finishes at "Hello" (5), peaks at 6.
+    arm(
+      [
+        typeOp('H', 20),
+        typeOp('e', 20),
+        typeOp('l', 20),
+        typeOp('l', 20),
+        typeOp('o', 20),
+        typeOp('x', 20),
+        backspaceOp(20),
+      ],
+      { countdownMs: 0, sessionId: 'err-max-peak' },
+    );
+    await finishCountdown();
+    expectErrorState({
+      reasonCode: 'unsupported-target',
+      message: 'This field has a maximum length of 5 characters, but the plan needs up to 6 characters at its peak.',
+    });
+    await expectQuiet(1000, countMessages());
+    expect(input.value).toBe('');
+  });
+
   it('errors with unsupported-target for rich contenteditable at capture', async () => {
     const ce = addContentEditable({ html: 'a<br>b' });
     setCaretInEditable(ce, 1);

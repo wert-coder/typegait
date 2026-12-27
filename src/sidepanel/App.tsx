@@ -26,6 +26,7 @@ import {
   loadSettings,
   saveDraftText,
   saveSettings,
+  type StoredSettings,
 } from './lib/persistence';
 import { buildSessionStatus, computeProgress } from './lib/sessionText';
 import {
@@ -111,6 +112,15 @@ export function App() {
   const hydratedRef = useRef(false);
   const latestDraftRef = useRef(textInput);
   latestDraftRef.current = textInput;
+  const latestSettingsRef = useRef<StoredSettings | null>(null);
+  latestSettingsRef.current = {
+    version: SETTINGS_VERSION,
+    profileId,
+    timingDraft,
+    seedInput,
+    disabledEventIds,
+    pins,
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -155,10 +165,13 @@ export function App() {
     return () => window.clearTimeout(handle);
   }, [textInput]);
 
-  // Flush the draft if the panel is closed or hidden before the debounce fires.
+  // Flush the draft and settings if the panel closes before the debounce fires.
   useEffect(() => {
     const flush = () => {
-      if (hydratedRef.current) void saveDraftText(latestDraftRef.current);
+      if (!hydratedRef.current) return;
+      void saveDraftText(latestDraftRef.current);
+      const settings = latestSettingsRef.current;
+      if (settings) void saveSettings(settings);
     };
     window.addEventListener('pagehide', flush);
     return () => window.removeEventListener('pagehide', flush);

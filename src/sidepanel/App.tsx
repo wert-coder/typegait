@@ -20,6 +20,13 @@ import {
   parsePinDraft,
   safeTextStats,
 } from './lib/plan';
+import {
+  SETTINGS_VERSION,
+  loadDraftText,
+  loadSettings,
+  saveDraftText,
+  saveSettings,
+} from './lib/persistence';
 import { buildSessionStatus, computeProgress } from './lib/sessionText';
 import {
   cloneTiming,
@@ -34,6 +41,8 @@ import {
 
 /** Plan regeneration debounce (ms) whenever text, timing, seed, toggles or pins change. */
 const PLAN_DEBOUNCE_MS = 120;
+/** Debounce (ms) before persisting edits to chrome.storage. */
+const PERSIST_DEBOUNCE_MS = 150;
 
 /** Initial timing is always a deep copy; presets/defaults are never mutated. */
 const INITIAL_TIMING: TimingConfig = cloneTiming(DEFAULT_TIMING);
@@ -95,6 +104,65 @@ export function App() {
 
   const isEmpty = textInput.trim().length === 0;
   const seedParse = useMemo(() => parseSeedText(seedInput), [seedInput]);
+
+  // --- Persistence: settings in storage.local, draft text in storage.session
+  // Hydrate once on mount before any save effect may run, so defaults never
+  // overwrite stored values.
+  const hydratedRef = useRef(false);
+  const latestDraftRef = useRef(textInput);
+  latestDraftRef.current = textInput;
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [settings, draft] = await Promise.all([loadSettings(), loadDraftText()]);
+      if (cancelled) return;
+      setSeedInput(settings.seedInput);
+      setProfileId(settings.profileId);
+      setTimingDraft(settings.timingDraft);
+      setDisabledEventIds(settings.disabledEventIds);
+      setPins(settings.pins);
+      const parsed = parseTimingDraft(settings.timingDraft, lastValidDurationRef.current);
+      if (parsed.validDurationMs !== null) lastValidDurationRef.current = parsed.validDurationMs;
+      setTextInput(draft);
+      hydratedRef.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const handle = window.setTimeout(() => {
+      void saveSettings({
+        version: SETTINGS_VERSION,
+        profileId,
+        timingDraft,
+        seedInput,
+        disabledEventIds,
+        pins,
+      });
+    }, PERSIST_DEBOUNCE_MS);
+    return () => window.clearTimeout(handle);
+  }, [profileId, timingDraft, seedInput, disabledEventIds, pins]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const handle = window.setTimeout(() => {
+      void saveDraftText(textInput);
+    }, PERSIST_DEBOUNCE_MS);
+    return () => window.clearTimeout(handle);
+  }, [textInput]);
+
+  // Flush the draft if the panel is closed or hidden before the debounce fires.
+  useEffect(() => {
+    const flush = () => {
+      if (hydratedRef.current) void saveDraftText(latestDraftRef.current);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, []);
 
   // --- Timing draft -> TimingConfig --------------------------------------
   const parsedTiming = useMemo(

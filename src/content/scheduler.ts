@@ -1,12 +1,18 @@
 /**
  * Abortable, pausable, speed-trimmable sequential timing primitive.
  *
- * Time model: an unpinned wait stores `remainingBaseMs` in "plan time".
- * Real time = base time / speedFactor. While running, elapsed real time is
- * converted back to base time using the factor that was active. Changing the
- * factor therefore only affects the remaining portion of the current wait,
- * and pinned waits (op.pinned === true) are tracked in real time and never
- * scaled.
+ * Time model: an unpinned wait stores time in "plan milliseconds".
+ * Real time = plan time / speedFactor. Pinned waits are tracked in real time
+ * and never scaled by speed.
+ *
+ * Deadlines are absolute on a rolling timeline: each wait is due at the end
+ * of the previous wait plus its own duration, not at "now" when the wait is
+ * requested. If the timer wakes late (browser timer clamp or busy main
+ * thread), the following waits whose deadlines already passed resolve without
+ * waiting for another timer, so due operations run in that wake and the long
+ * run average stays close to the configured pace. Pause/Continue and speed
+ * changes re-anchor the timeline at the current instant so they never release
+ * a burst of overdue operations.
  */
 
 export const MIN_SPEED_FACTOR = 0.5;
@@ -31,7 +37,8 @@ interface WaitEntry {
   remainingMs: number;
   pinned: boolean;
   running: boolean;
-  startedAt: number;
+  /** Absolute real timestamp when this wait's deadline elapses. */
+  dueAt: number;
   resolve: (result: WaitResult) => void;
 }
 
@@ -41,6 +48,8 @@ export class TimingScheduler {
   private aborted = false;
   private entry: WaitEntry | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Absolute real deadline of the timeline cursor; null when re-anchored. */
+  private timelineDue: number | null = null;
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
@@ -64,27 +73,39 @@ export class TimingScheduler {
   remainingRealMs(): number {
     const entry = this.entry;
     if (!entry) return 0;
-    const remaining = entry.running ? this.remainingAfterElapsed(entry) : entry.remainingMs;
-    return Math.max(0, this.toRealMs(remaining, entry.pinned));
+    if (entry.running) return Math.max(0, entry.dueAt - this.now());
+    return Math.max(0, this.toRealMs(entry.remainingMs, entry.pinned));
   }
 
   /**
    * Update the speed factor. Affects future waits and the un-elapsed portion of
-   * the current unpinned wait. Pinned waits are untouched. Returns applied factor.
+   * the current unpinned wait. Pinned waits are untouched. A speed change
+   * re-anchors the timeline at the current instant so it never releases a
+   * burst of overdue waits. Returns the applied factor.
    */
   setSpeed(factor: number): number {
     if (typeof factor !== 'number' || !Number.isFinite(factor)) return this.factor;
     const next = clampSpeedFactor(factor);
+    if (next === this.factor) return this.factor;
+    const now = this.now();
     const entry = this.entry;
     if (entry && entry.running) {
       // Consume elapsed time at the OLD factor before switching.
-      entry.remainingMs = this.remainingAfterElapsed(entry);
-      entry.startedAt = this.now();
+      const remainingReal = Math.max(0, entry.dueAt - now);
+      if (!entry.pinned) {
+        const remainingPlan = remainingReal * this.factor;
+        this.factor = next;
+        entry.remainingMs = remainingPlan;
+        this.scheduleDue(entry, now + this.toRealMs(remainingPlan, false));
+        return this.factor;
+      }
+      // Pinned wait: keep its exact deadline; only future waits change.
+      this.factor = next;
+      return this.factor;
     }
     this.factor = next;
-    if (entry && entry.running) {
-      this.arm(entry);
-    }
+    // Paused or between waits: next wait starts from the current instant.
+    this.timelineDue = null;
     return this.factor;
   }
 
@@ -94,10 +115,14 @@ export class TimingScheduler {
     this.paused = true;
     const entry = this.entry;
     if (entry && entry.running) {
-      entry.remainingMs = this.remainingAfterElapsed(entry);
+      const remainingReal = Math.max(0, entry.dueAt - this.now());
+      entry.remainingMs = entry.pinned ? remainingReal : remainingReal * this.factor;
       entry.running = false;
       this.clearTimer();
     }
+    // Continue will re-anchor from that instant; a pause never accumulates
+    // overdue work to release as a burst.
+    this.timelineDue = null;
   }
 
   /** Resume a frozen wait. */
@@ -123,7 +148,7 @@ export class TimingScheduler {
         remainingMs: safeMs,
         pinned,
         running: false,
-        startedAt: 0,
+        dueAt: 0,
         resolve,
       };
       this.entry = entry;
@@ -141,6 +166,7 @@ export class TimingScheduler {
     this.clearTimer();
     const entry = this.entry;
     this.entry = null;
+    this.timelineDue = null;
     if (entry) {
       entry.running = false;
       entry.resolve('aborted');
@@ -152,12 +178,6 @@ export class TimingScheduler {
     return planMs / this.factor;
   }
 
-  private remainingAfterElapsed(entry: WaitEntry): number {
-    const elapsedReal = Math.max(0, this.now() - entry.startedAt);
-    if (entry.pinned) return Math.max(0, entry.remainingMs - elapsedReal);
-    return Math.max(0, entry.remainingMs - elapsedReal * this.factor);
-  }
-
   private clearTimer(): void {
     if (this.timer !== null) {
       clearTimeout(this.timer);
@@ -166,18 +186,34 @@ export class TimingScheduler {
   }
 
   private arm(entry: WaitEntry): void {
+    const now = this.now();
+    const start = this.timelineDue === null ? now : this.timelineDue;
+    const dueAt = start + this.toRealMs(entry.remainingMs, entry.pinned);
+    this.scheduleDue(entry, dueAt);
+  }
+
+  private scheduleDue(entry: WaitEntry, dueAt: number): void {
     this.clearTimer();
+    entry.dueAt = dueAt;
     entry.running = true;
-    entry.startedAt = this.now();
-    const realMs = Math.max(0, this.toRealMs(entry.remainingMs, entry.pinned));
+    this.timelineDue = dueAt;
+    const now = this.now();
+    if (dueAt <= now) {
+      // Deadline already passed (catch-up wake or zero delay): complete now.
+      this.finish(entry);
+      return;
+    }
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.aborted || this.entry !== entry || !entry.running) return;
-      // Consume any remaining plan time at completion; timer firing means elapsed.
-      entry.remainingMs = 0;
-      entry.running = false;
-      this.entry = null;
-      entry.resolve('completed');
-    }, realMs);
+      this.finish(entry);
+    }, dueAt - now);
+  }
+
+  private finish(entry: WaitEntry): void {
+    entry.running = false;
+    entry.remainingMs = 0;
+    if (this.entry === entry) this.entry = null;
+    entry.resolve('completed');
   }
 }

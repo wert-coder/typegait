@@ -254,4 +254,78 @@ describe('TimingScheduler', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(result).toBe('aborted');
   });
+
+  it('keeps absolute deadlines across a late wake and resolves overdue waits without extra timers', async () => {
+    let now = 0;
+    const scheduler = new TimingScheduler(() => now);
+
+    const first = scheduler.wait(100);
+    // The wake arrives 250ms late relative to the first deadline.
+    now = 350;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await first).toBe('completed');
+
+    // Deadlines 200 and 300 are already due at now=350: no timer needed.
+    expect(await scheduler.wait(100)).toBe('completed');
+    expect(await scheduler.wait(100)).toBe('completed');
+
+    // Deadline 400 is still in the future: waits the remaining 50ms only.
+    let fourthDone = false;
+    void scheduler.wait(100).then(() => {
+      fourthDone = true;
+    });
+    await Promise.resolve();
+    expect(fourthDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(49);
+    expect(fourthDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fourthDone).toBe(true);
+  });
+
+  it('pause and resume re-anchor the timeline without releasing overdue waits', async () => {
+    let now = 0;
+    const scheduler = new TimingScheduler(() => now);
+    const first = scheduler.wait(100);
+
+    // Pause arrives after the deadline while a throttled timer is still pending.
+    now = 500;
+    scheduler.pause();
+    expect(scheduler.remainingRealMs()).toBe(0);
+    now = 5000;
+    scheduler.resume();
+    expect(await first).toBe('completed');
+
+    // The next wait runs its full delay from the resume instant, not in a burst.
+    let nextDone = false;
+    void scheduler.wait(100).then(() => {
+      nextDone = true;
+    });
+    await Promise.resolve();
+    expect(nextDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(nextDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(nextDone).toBe(true);
+  });
+
+  it('speed changes re-anchor the timeline without releasing overdue waits', async () => {
+    let now = 0;
+    const scheduler = new TimingScheduler(() => now);
+    const first = scheduler.wait(100);
+    now = 500;
+    // The current wait was overdue: it completes, but no backlog accumulates.
+    expect(scheduler.setSpeed(2)).toBe(2);
+    expect(await first).toBe('completed');
+
+    let nextDone = false;
+    void scheduler.wait(100).then(() => {
+      nextDone = true;
+    });
+    await Promise.resolve();
+    expect(nextDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(49);
+    expect(nextDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(nextDone).toBe(true);
+  });
 });

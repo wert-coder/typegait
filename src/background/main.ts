@@ -27,6 +27,12 @@ import {
   type SessionState,
   type StateMessage,
 } from '../shared/messages';
+import {
+  TICKER_ARM,
+  TICKER_CLEAR,
+  TICKER_PORT_NAME,
+  TICKER_TICK,
+} from '../shared/ticker';
 
 const ACTIVE_PHASES: ReadonlySet<SessionPhase> = new Set<SessionPhase>([
   'countdown',
@@ -413,6 +419,53 @@ async function syncAllTabSidePanels(): Promise<void> {
   }
 }
 
+/**
+ * Worker-backed deadline timers for content scripts (port protocol in
+ * shared/ticker.ts). The worker is not a hidden tab, so its timeouts are not
+ * clamped while the typed tab is in the background. Only numeric timer ids
+ * and absolute timestamps cross the port; no page or plan data.
+ */
+function handleTickerConnection(port: chrome.runtime.Port): void {
+  if (!port || port.name !== TICKER_PORT_NAME) return;
+  if (!port.onMessage || !port.onDisconnect) return;
+  const timers = new Map<number, ReturnType<typeof setTimeout>>();
+  const clearOne = (id: number): void => {
+    const handle = timers.get(id);
+    if (handle !== undefined) {
+      clearTimeout(handle);
+      timers.delete(id);
+    }
+  };
+  port.onMessage.addListener((message: unknown) => {
+    if (!isRecord(message)) return;
+    if (message.type === TICKER_ARM) {
+      const id = message.id;
+      const dueAt = message.dueAt;
+      if (typeof id !== 'number' || !Number.isFinite(id)) return;
+      if (typeof dueAt !== 'number' || !Number.isFinite(dueAt)) return;
+      clearOne(id);
+      const delay = Math.max(0, dueAt - Date.now());
+      timers.set(
+        id,
+        setTimeout(() => {
+          timers.delete(id);
+          try {
+            port.postMessage({ type: TICKER_TICK, id });
+          } catch {
+            // Port closed between scheduling and firing.
+          }
+        }, delay),
+      );
+    } else if (message.type === TICKER_CLEAR) {
+      if (typeof message.id === 'number' && Number.isFinite(message.id)) clearOne(message.id);
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    for (const handle of timers.values()) clearTimeout(handle);
+    timers.clear();
+  });
+}
+
 function handleGetStateRequest(
   message: GetStateMessage,
   sender: chrome.runtime.MessageSender,
@@ -459,6 +512,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
       return undefined;
     },
   );
+  chrome.runtime.onConnect?.addListener(handleTickerConnection);
 }
 
 if (typeof chrome !== 'undefined' && chrome.commands) {

@@ -17,6 +17,7 @@ import type { EditResult, FieldState, GuardFailure } from './types';
 import { Hud } from './hud';
 import type { HudView } from './hud';
 import { TimingScheduler, clampSpeedFactor } from './scheduler';
+import { WorkerTimers } from './worker-timer';
 
 /** Small settle delay between locking the target and executing the first op. */
 export const INITIAL_SETTLE_MS = 50;
@@ -252,11 +253,14 @@ export class ContentController {
    */
   private resumeSnapshot: ResumeSnapshot | null = null;
 
-  private countdownTimer: ReturnType<typeof setTimeout> | null = null;
+  private countdownTimer: unknown | null = null;
   private countdownEndsAt = 0;
   private progressTimer: ReturnType<typeof setTimeout> | null = null;
   private lastEmitAt = 0;
   private opsSinceEmit = 0;
+
+  /** Deadlines routed through the background worker so hidden tabs stay on pace. */
+  private readonly timers = new WorkerTimers();
 
   private observer: MutationObserver | null = null;
   private listenersAttached = false;
@@ -385,7 +389,7 @@ export class ContentController {
     this.lastEmitAt = 0;
     this.opsSinceEmit = 0;
     this.pausedBeforeLock = false;
-    this.scheduler = new TimingScheduler(() => this.now());
+    this.scheduler = new TimingScheduler(() => this.now(), this.timers);
 
     this.attachSafetyListeners();
     this.startCountdown();
@@ -407,10 +411,10 @@ export class ContentController {
       }
       this.updateHud();
       this.emitProgressThrottled();
-      this.countdownTimer = setTimeout(tick, Math.min(COUNTDOWN_TICK_MS, remaining));
+      this.countdownTimer = this.timers.setTimeout(tick, Math.min(COUNTDOWN_TICK_MS, remaining));
     };
     const firstDelay = Math.max(0, Math.min(COUNTDOWN_TICK_MS, this.countdownEndsAt - this.now()));
-    this.countdownTimer = setTimeout(tick, firstDelay);
+    this.countdownTimer = this.timers.setTimeout(tick, firstDelay);
   }
 
   private finishCountdown(gen: number): void {
@@ -640,7 +644,7 @@ export class ContentController {
       // field is locked yet, so nothing needs re-verification when continuing.
       const remaining = Math.max(0, this.countdownEndsAt - this.now());
       if (this.countdownTimer !== null) {
-        clearTimeout(this.countdownTimer);
+        this.timers.clearTimeout(this.countdownTimer);
         this.countdownTimer = null;
       }
       this.countdownRemainingMs = remaining;
@@ -791,7 +795,7 @@ export class ContentController {
     this.pausedBeforeLock = false;
     this.countdownRemainingMs = undefined;
     this.activeSegmentStart = this.now();
-    const scheduler = new TimingScheduler(() => this.now());
+    const scheduler = new TimingScheduler(() => this.now(), this.timers);
     if (this.speedFactor !== 1) scheduler.setSpeed(this.speedFactor);
     this.scheduler = scheduler;
     this.phase = 'active';
@@ -935,7 +939,7 @@ export class ContentController {
 
   private clearTimers(): void {
     if (this.countdownTimer !== null) {
-      clearTimeout(this.countdownTimer);
+      this.timers.clearTimeout(this.countdownTimer);
       this.countdownTimer = null;
     }
     if (this.progressTimer !== null) {

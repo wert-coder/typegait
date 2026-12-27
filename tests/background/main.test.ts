@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SESSION_STORAGE_KEY } from '../../src/shared/messages';
+import {
+  TICKER_ARM,
+  TICKER_CLEAR,
+  TICKER_PORT_NAME,
+  TICKER_TICK,
+} from '../../src/shared/ticker';
 
 type Listener = (...args: unknown[]) => unknown;
 
@@ -84,6 +90,7 @@ function createMockChrome(options: MockOptions = {}) {
 
   const events = {
     onMessage: createEvent(),
+    onConnect: createEvent(),
     onInstalled: createEvent(),
     onStartup: createEvent(),
     onCommand: createEvent(),
@@ -137,6 +144,7 @@ function createMockChrome(options: MockOptions = {}) {
     storage: { session: storageSession },
     runtime: {
       onMessage: events.onMessage,
+      onConnect: events.onConnect,
       onInstalled: events.onInstalled,
       onStartup: events.onStartup,
       sendMessage: sendRuntimeMessage,
@@ -365,6 +373,95 @@ describe('background: side panel behavior', () => {
     mock.events.onActivated.emit({ tabId: 7, windowId: 2 });
     mock.events.onUpdated.emit(7, { status: 'complete' }, { id: 7, url: 'https://example.test/page' });
     await settle();
+  });
+});
+
+function createTickerPort(name = TICKER_PORT_NAME) {
+  const onMessage = createEvent();
+  const onDisconnect = createEvent();
+  const postMessage = vi.fn();
+  const port = {
+    name,
+    postMessage,
+    onMessage: { addListener: onMessage.addListener },
+    onDisconnect: { addListener: onDisconnect.addListener },
+  };
+  return { port, onMessage, onDisconnect, postMessage };
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('background: worker-backed ticker port', () => {
+  it('posts a tick when an armed deadline arrives', async () => {
+    await loadBackground();
+    const { port, onMessage, postMessage } = createTickerPort();
+    mock.events.onConnect.emit(port);
+
+    onMessage.emit({ type: TICKER_ARM, id: 7, dueAt: Date.now() + 15 });
+    expect(postMessage).not.toHaveBeenCalled();
+    await wait(60);
+    expect(postMessage).toHaveBeenCalledWith({ type: TICKER_TICK, id: 7 });
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    await wait(40);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a timer on TICKER_CLEAR, re-arm, or disconnect', async () => {
+    await loadBackground();
+    const { port, onMessage, onDisconnect, postMessage } = createTickerPort();
+    mock.events.onConnect.emit(port);
+
+    onMessage.emit({ type: TICKER_ARM, id: 1, dueAt: Date.now() + 25 });
+    onMessage.emit({ type: TICKER_CLEAR, id: 1 });
+    await wait(50);
+    expect(postMessage).not.toHaveBeenCalled();
+
+    // Re-arming the same id replaces the old deadline.
+    onMessage.emit({ type: TICKER_ARM, id: 2, dueAt: Date.now() + 25 });
+    onMessage.emit({ type: TICKER_ARM, id: 2, dueAt: Date.now() + 200 });
+    await wait(60);
+    expect(postMessage).not.toHaveBeenCalled();
+    onMessage.emit({ type: TICKER_CLEAR, id: 2 });
+    await wait(170);
+    expect(postMessage).not.toHaveBeenCalled();
+
+    // Disconnect clears every pending timer.
+    onMessage.emit({ type: TICKER_ARM, id: 3, dueAt: Date.now() + 20 });
+    onDisconnect.emit();
+    await wait(50);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('ignores other port names and malformed messages', async () => {
+    await loadBackground();
+    const other = createTickerPort('unrelated-port');
+    mock.events.onConnect.emit(other.port);
+    other.onMessage.emit({ type: TICKER_ARM, id: 1, dueAt: Date.now() + 5 });
+    await wait(30);
+    expect(other.postMessage).not.toHaveBeenCalled();
+
+    const { port, onMessage, postMessage } = createTickerPort();
+    mock.events.onConnect.emit(port);
+    onMessage.emit(null);
+    onMessage.emit({ type: TICKER_ARM, id: 'x', dueAt: Date.now() + 5 });
+    onMessage.emit({ type: TICKER_ARM, id: 1, dueAt: 'soon' });
+    onMessage.emit({ type: TICKER_ARM, id: Number.NaN, dueAt: Date.now() + 5 });
+    onMessage.emit({ type: TICKER_CLEAR, id: 'nope' });
+    onMessage.emit({ type: 'OTHER' });
+    await wait(30);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('survives a port whose postMessage throws after disconnect', async () => {
+    await loadBackground();
+    const { port, onMessage, postMessage } = createTickerPort();
+    postMessage.mockImplementation(() => {
+      throw new Error('port closed');
+    });
+    mock.events.onConnect.emit(port);
+    onMessage.emit({ type: TICKER_ARM, id: 1, dueAt: Date.now() + 5 });
+    await wait(30);
+    expect(postMessage).toHaveBeenCalledWith({ type: TICKER_TICK, id: 1 });
   });
 });
 

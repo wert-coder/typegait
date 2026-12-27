@@ -329,3 +329,44 @@ describe('TimingScheduler', () => {
     expect(nextDone).toBe(true);
   });
 });
+
+describe('TimingScheduler timer source', () => {
+  it('routes deadlines through injected timers and clears them on abort', async () => {
+    let now = 1000;
+    let nextHandle = 1;
+    const scheduled = new Map<number, { fn: () => void; ms: number }>();
+    const setTimer = vi.fn((fn: () => void, ms: number) => {
+      const handle = nextHandle++;
+      scheduled.set(handle, { fn, ms });
+      return handle;
+    });
+    const clearTimer = vi.fn((handle: unknown) => {
+      scheduled.delete(handle as number);
+    });
+    const scheduler = new TimingScheduler(() => now, { setTimeout: setTimer, clearTimeout: clearTimer });
+
+    const first = scheduler.wait(30);
+    expect(setTimer).toHaveBeenCalledTimes(1);
+    expect(scheduled.size).toBe(1);
+    const [handle, entry] = [...scheduled.entries()][0]!;
+    expect(entry.ms).toBe(30);
+    expect(handle).toBe(1);
+    now += 30;
+    scheduled.delete(handle);
+    entry.fn();
+    expect(await first).toBe('completed');
+    expect(scheduled.size).toBe(0);
+
+    const second = scheduler.wait(500);
+    expect(scheduled.size).toBe(1);
+    const [abortHandle] = [...scheduled.keys()];
+    scheduler.abort();
+    expect(clearTimer).toHaveBeenCalledWith(abortHandle);
+    expect(await second).toBe('aborted');
+
+    // Timers requested after abort resolve immediately without scheduling.
+    const callsBefore = setTimer.mock.calls.length;
+    expect(await scheduler.wait(10)).toBe('aborted');
+    expect(setTimer.mock.calls.length).toBe(callsBefore);
+  });
+});

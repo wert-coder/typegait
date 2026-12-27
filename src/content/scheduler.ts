@@ -25,6 +25,21 @@ export interface WaitOptions {
   pinned?: boolean;
 }
 
+/** Timer source; lets content scripts route deadlines through the worker. */
+export interface SchedulerTimers {
+  setTimeout(callback: () => void, delayMs: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const NATIVE_TIMERS: SchedulerTimers = {
+  setTimeout(callback, delayMs) {
+    return setTimeout(callback, delayMs);
+  },
+  clearTimeout(handle) {
+    clearTimeout(handle as ReturnType<typeof setTimeout>);
+  },
+};
+
 export function clampSpeedFactor(factor: number): number {
   if (typeof factor !== 'number' || !Number.isFinite(factor)) return 1;
   if (factor < MIN_SPEED_FACTOR) return MIN_SPEED_FACTOR;
@@ -47,11 +62,14 @@ export class TimingScheduler {
   private paused = false;
   private aborted = false;
   private entry: WaitEntry | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private timer: unknown = null;
   /** Absolute real deadline of the timeline cursor; null when re-anchored. */
   private timelineDue: number | null = null;
 
-  constructor(private readonly now: () => number = () => Date.now()) {}
+  constructor(
+    private readonly now: () => number = () => Date.now(),
+    private readonly timers: SchedulerTimers = NATIVE_TIMERS,
+  ) {}
 
   get speedFactor(): number {
     return this.factor;
@@ -180,7 +198,7 @@ export class TimingScheduler {
 
   private clearTimer(): void {
     if (this.timer !== null) {
-      clearTimeout(this.timer);
+      this.timers.clearTimeout(this.timer);
       this.timer = null;
     }
   }
@@ -203,7 +221,7 @@ export class TimingScheduler {
       this.finish(entry);
       return;
     }
-    this.timer = setTimeout(() => {
+    this.timer = this.timers.setTimeout(() => {
       this.timer = null;
       if (this.aborted || this.entry !== entry || !entry.running) return;
       this.finish(entry);

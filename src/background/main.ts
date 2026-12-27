@@ -2,9 +2,9 @@
  * Typegait background service worker (bundled as an IIFE to dist/background.js).
  *
  * Responsibilities:
- * - Point each http(s) tab's optional side panel at its own path so each tab
- *   shows its own session state. The toolbar action opens the compact
- *   popup.html surface declared in the manifest.
+ * - Open the side panel from the toolbar action (the default surface; there
+ *   is no toolbar popup) and point each http(s) tab's side panel at its own
+ *   path so each tab shows its own session state.
  * - Route keyboard commands to the session that owns the active tab, the sole
  *   live session, or the active tab.
  * - Track every live session (one per tab, in memory and in
@@ -331,6 +331,33 @@ function handleTabUpdated(tabId: number, changeInfo: chrome.tabs.TabChangeInfo):
 }
 
 /**
+ * Makes the toolbar action open the side panel instead of a popup. The side
+ * panel is the default surface: it stays open while the user clicks and
+ * types on the page. Failures are swallowed because the manifest still
+ * declares side_panel.default_path for environments where the API is
+ * momentarily unavailable.
+ */
+function configureActionOpensSidePanel(): void {
+  if (typeof chrome === 'undefined') return;
+  try {
+    const sidePanel = chrome.sidePanel as
+      | (typeof chrome.sidePanel & {
+          setPanelBehavior?: (behavior: { openPanelOnActionClick?: boolean }) => unknown;
+        })
+      | undefined;
+    if (!sidePanel || typeof sidePanel.setPanelBehavior !== 'function') return;
+    const result: unknown = sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+    if (result && typeof (result as Promise<void>).catch === 'function') {
+      (result as Promise<void>).catch(() => {
+        // Side panel behavior is best-effort; the manifest default still applies.
+      });
+    }
+  } catch {
+    // Side panel API unavailable or rejected synchronously; ignore.
+  }
+}
+
+/**
  * Points the tab's side panel at sidepanel.html?tabId=<id> so each tab can
  * show its own session after switches. Only http(s) tabs are touched; every
  * failure is swallowed because per-tab panels are an enhancement, never a
@@ -410,9 +437,11 @@ function handleGetStateRequest(
 
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onInstalled?.addListener(() => {
+    configureActionOpensSidePanel();
     void syncAllTabSidePanels();
   });
   chrome.runtime.onStartup?.addListener(() => {
+    configureActionOpensSidePanel();
     void syncAllTabSidePanels();
   });
 
@@ -468,6 +497,10 @@ if (typeof chrome !== 'undefined' && chrome.tabs) {
     },
   );
 }
+
+// Toolbar action opens the side panel; restore the behavior whenever the
+// worker starts so it survives updates and browser restarts.
+configureActionOpensSidePanel();
 
 // Kick off restoring persisted sessions as soon as the worker wakes up.
 void ensureRestored();

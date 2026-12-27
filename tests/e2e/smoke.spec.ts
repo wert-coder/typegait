@@ -65,51 +65,45 @@ test.describe('extension smoke', () => {
     expect(statusText.length).toBeGreaterThan(0);
   });
 
-  test('toolbar popup surface is compact, collapses live, and exposes Instant', async () => {
+  test('side panel is the default action surface and collapses live', async () => {
     const h = harness!;
 
     const manifest = await h.sidepanel.evaluate(() => chrome.runtime.getManifest());
-    expect(manifest.action?.default_popup).toBe('popup.html');
+    expect(manifest.action?.default_popup).toBeUndefined();
     expect(manifest.side_panel?.default_path).toBe('sidepanel.html');
 
-    const popup = await h.context.newPage();
-    await popup.setViewportSize({ width: 380, height: 600 });
-    await popup.goto(`chrome-extension://${h.extensionId}/popup.html`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await byTestId(popup, 'text-input').waitFor({ state: 'visible', timeout: 15_000 });
-    expect(await popup.locator('html').getAttribute('data-surface')).toBe('popup');
+    // The background worker makes the toolbar action open the side panel
+    // instead of a popup (which would close on the next page click).
+    await expect
+      .poll(
+        () =>
+          h.sidepanel.evaluate(async () => {
+            const behavior = await chrome.sidePanel.getPanelBehavior();
+            return behavior.openPanelOnActionClick === true;
+          }),
+        { timeout: 5_000 },
+      )
+      .toBe(true);
 
-    const app = popup.locator('form.app');
-    const idleBox = await app.boundingBox();
-    expect(idleBox).not.toBeNull();
-    expect(idleBox!.width).toBeCloseTo(380, 0);
-    expect(idleBox!.height).toBeCloseTo(580, 0);
-
-    const optionValues = await byTestId(popup, 'profile-select')
+    const app = h.sidepanel.locator('form.app');
+    const optionValues = await byTestId(h.sidepanel, 'profile-select')
       .locator('option')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value));
     expect(optionValues).toContain('instant');
 
-    const text = 'Instant popup check.'; // 20 chars, 3 words
-    await configurePanel(popup, { text, seed: 7, profile: 'instant' });
-    await expect(byTestId(popup, 'plan-instant')).toBeVisible();
-    await expect(byTestId(popup, 'instant-hint')).toBeVisible();
+    const text = 'Instant panel check.'; // 20 chars, 3 words
+    await configurePanel(h.sidepanel, { text, seed: 7, profile: 'instant' });
+    await expect(byTestId(h.sidepanel, 'plan-instant')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'instant-hint')).toBeVisible();
 
-    await startSession(popup, h.fixture, '#target-input');
-    await waitForPhase(popup, 'countdown', { timeoutMs: 5_000 });
+    await startSession(h.sidepanel, h.fixture, '#target-input');
+    await waitForPhase(h.sidepanel, 'countdown', { timeoutMs: 5_000 });
     await expect(app).toHaveAttribute('data-live', 'true');
-    await expect(byTestId(popup, 'text-input')).toBeHidden();
-    const liveBox = await app.boundingBox();
-    expect(liveBox).not.toBeNull();
-    expect(liveBox!.height).toBeLessThan(320);
+    await expect(byTestId(h.sidepanel, 'text-input')).toBeHidden();
 
-    await waitForPhase(popup, 'completed', { timeoutMs: 10_000 });
+    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 10_000 });
     expect(await readFieldValue(h.fixture, '#target-input')).toBe(text);
     await expect(app).toHaveAttribute('data-live', 'false');
-    const doneBox = await app.boundingBox();
-    expect(doneBox).not.toBeNull();
-    expect(doneBox!.height).toBeCloseTo(580, 0);
-    await popup.close();
+    await expect(byTestId(h.sidepanel, 'text-input')).toBeVisible();
   });
 });

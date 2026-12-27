@@ -42,6 +42,7 @@ interface MockTab {
 interface MockOptions {
   initialStorage?: Record<string, unknown>;
   sidePanelOptionsRejects?: boolean;
+  sidePanelBehaviorRejects?: boolean;
   noSetOptions?: boolean;
   storageUnavailable?: boolean;
   tabsQueryRejects?: boolean;
@@ -92,7 +93,9 @@ function createMockChrome(options: MockOptions = {}) {
     onFocusChanged: createEvent(),
   };
 
-  const setPanelBehavior = vi.fn(async () => {});
+  const setPanelBehavior = vi.fn(async (_behavior: unknown) => {
+    if (options.sidePanelBehaviorRejects) throw new Error('side panel behavior rejected');
+  });
   const setOptions = vi.fn(async (_options: unknown) => {
     if (options.sidePanelOptionsRejects) throw new Error('side panel options rejected');
   });
@@ -263,12 +266,23 @@ afterEach(() => {
 });
 
 describe('background: side panel behavior', () => {
-  it('leaves the manifest toolbar popup in charge and never calls setPanelBehavior', async () => {
+  it('opens the side panel from the toolbar action on load, install, and startup', async () => {
     await loadBackground();
+    expect(mock.setPanelBehavior).toHaveBeenCalledWith({ openPanelOnActionClick: true });
+    mock.setPanelBehavior.mockClear();
     mock.events.onInstalled.emit({ reason: 'install' });
     mock.events.onStartup.emit();
     await settle();
-    expect(mock.setPanelBehavior).not.toHaveBeenCalled();
+    expect(mock.setPanelBehavior).toHaveBeenCalledTimes(2);
+    expect(mock.setPanelBehavior).toHaveBeenCalledWith({ openPanelOnActionClick: true });
+  });
+
+  it('swallows side panel behavior rejections without throwing', async () => {
+    await loadBackground({ sidePanelBehaviorRejects: true });
+    mock.events.onInstalled.emit({ reason: 'update' });
+    mock.events.onStartup.emit();
+    await settle();
+    expect(mock.setPanelBehavior).toHaveBeenCalledWith({ openPanelOnActionClick: true });
   });
 
   it('configures a per-tab side panel path for http(s) tabs only', async () => {

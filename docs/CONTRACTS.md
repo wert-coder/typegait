@@ -99,228 +99,76 @@ Built-in timing profiles (`PROFILE_PRESETS`, in declaration order):
 | `instant` | Instant | 10,000 (ignored) | Copy-paste speed: full deterministic plan with every delay set to zero; ignores speed, pauses, and pins |
 | `distracted` | Distracted | 42 | Slow and error-prone, with frequent rewinds and long pauses |
 
-`custom` is a UI-only profile state (popup/side panel) for edited timing; it is not an engine preset. The UI sorts built-in presets slowest to fastest (Careful, Distracted, Casual, Average, Fast, Turbo, Warp, Lightspeed, Instant, then Custom), labels Instant as `Instant · copy-paste speed`, and edits target WPM anywhere in the validated 10–10,000 range. Editing the WPM or duration target, or switching mode, clears `instant`; editing randomness/pause knobs keeps it.
+Built-in presets are an engine contract only. The main screen exposes three pace modes (**Natural** 62 WPM, **Fast** 140 WPM, **Instant** copy-paste speed with `instant: true` and target WPM 10,000) and a logarithmic 10–10,000 WPM slider in Natural/Fast; it no longer renders a profile select, seed input, pins, event toggles, or timeline. Editing the WPM or duration target, or switching mode, clears `instant`; editing randomness/pause knobs keeps it. Detailed rates, delay ranges, countdown, keyboard lock, and theme live in Settings.
 
-## Popup and side panel
+## Side panel
 
-- The toolbar action opens the manifest-declared `popup.html` (`action.default_popup`);
-  the same UI is copied to `sidepanel.html` for the optional per-tab side panel. The
-  background worker never calls `chrome.sidePanel.setPanelBehavior`.
-- `popup.html` carries `data-surface="popup"` on `<html>`: fixed 380px width, 580px
-  idle height with the workspace scrolling, and `height: auto` while `data-live="true"`
-  so Chrome shrinks the popup to the live dock (under 320px). Terminal phases restore
-  the 580px editor. `sidepanel.html` keeps the full-height panel viewport and hides the
-  editor in live phases, leaving the same compact dock at the top.
-- Preact + TypeScript, bundled into `dist/sidepanel.js`; compact warm-neutral light
-  design matching the in-page HUD (page `#f4efe7`, surface `#fffdf9`, ink `#2b2622`,
-  single terracotta accent `#bc4f2b`, green/amber/danger support tones; no external
-  fonts or images).
-- `src/sidepanel/index.html` and `src/sidepanel/popup.html` reference `./sidepanel.css` and `./sidepanel.js`.
-- All controls editable; profile select + timing inputs + advanced timing ranges.
-  Secondary controls live in `<details>` disclosures (`seed-section`,
-  `tuning-section`, `advanced-section`, `timeline-section`) but remain reachable and
-  editable.
-- Visible keyboard-lock toggle `lock-keyboard-input` (**Block keys while running**)
-  bound to `timing.lockKeyboard`. When an Instant timing is active, `instant-hint`
-  explains that Instant ignores speed, pauses, and pins while every step still runs and
-  verifies.
-- Live speed trim while countdown/active/paused (0.5x–2.0x). The plan card shows an
-  `plan-instant` chip (`Instant copy-paste`) instead of a WPM readout when the plan is
-  instant.
-- Timeline: toggle events, pin/reset pause durations.
-- Transport actions are labelled **Start**, **Pause**, **Continue**, and **Stop**. The
-  pause control is enabled during `countdown`, `active`, and `paused`. When the session
-  is paused, that control (and the HUD's pause control) is labelled **Continue** and
-  resumes either the frozen countdown (paused before lock) or the frozen typing wait
-  (paused after lock).
-- After a resumable safety-guard abort (`phase === 'aborted'` and
-  `sessionState.resumable === true`), both the dock (`resume-button`, labelled
-  **Continue**) and the HUD (`hud-resume`) offer **Continue**. It is never automatic.
-  Clicking sends `TG_RESUME`; the controller re-verifies the same locked field and
-  either resumes the remaining ops or refuses safely. The dock shows the button only
-  while the abort is resumable.
-- The plan card (`PlanCard`) is rendered inside the transport dock (`.dock__plan`) so
-  the default panel is shorter and the plan stays visible in terminal phases.
-- Live-session minimal mode: the root `form.app` carries `data-live="true"` during
-  `countdown`, `active`, and `paused`, hiding the top bar, workspace, and dock plan
-  readout so only the compact progress/transport dock is shown; terminal phases set
-  `data-live="false"` and restore the full panel. The dock shows live speed trim only
-  while live and the progress bar only while live or completed.
-- Per-tab hydration: reads `?tabId=<id>` from the panel URL (`readPanelTabId`). Start
-  targets that tab when it is a valid http(s) page; the popup has no `tabId`, so it
-  falls back to the active http(s) tab (the page the user invoked it on). On mount and when the panel becomes visible with no session of its own, it
-  queries the content script's `TG_GET_STATE` and, if unreachable, accepts only a cached
-  terminal state from the background worker. `TG_STATE` is accepted only for the current
-  session id from the owning tab. Commands go to the tab that owns the session.
-- Sends `TG_ARM`, `TG_TOGGLE_PAUSE`, `TG_RESUME`, `TG_ABORT`, `TG_SET_SPEED`,
-  `TG_PING`, `TG_GET_STATE`, and `TG_DISMISS_HUD`.
-- Handles `TG_STATE` and `TG_EXTERNAL_ABORT`. `TG_STATE` parsing defensively accepts
-  optional `resumable`, `keyboardLocked`, and positive `stateSeq`. After a terminal
-  phase, the panel accepts only strictly newer sequenced states for the same session
-  when they correspond to an explicit Continue (panel `resumeBusy` or HUD-initiated
-  continuation of a resumable abort); stale, equal-sequence, or foreign-session states
-  are ignored.
+- **Surface.** The toolbar action opens the Chrome side panel (`chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })`). There is no manifest popup and no `popup.html`. Per-tab panels load `sidepanel.html?tabId=<id>`; a panel without a tab id targets the active `http`/`https` tab. `src/sidepanel/index.html` references `./sidepanel.css` and `./sidepanel.js`.
+- **Stack and theme.** Preact + TypeScript bundled into `dist/sidepanel.js`; warm-neutral light and dark palettes as CSS custom properties, applied through `data-theme="light|dark"` on `<html>` and on the root `div.app` (`data-testid="app"`, also carrying `data-phase`, `data-view`, `data-theme`). The theme setting is `system` (follows `prefers-color-scheme`), `light`, or `dark`. Body text is at least 13px and interactive controls have visible `:focus-visible` outlines. No external fonts or images.
+- **Views.** The panel renders one view at a time:
+  - `view-main` (idle or idle with a session error): `Header` with brand, `status-pill` (`data-phase="idle"`, label `Ready`), `Local` chip, and `settings-button`; `text-input` with `clear-text-button`; `plan-summary` meta row with `word-count`, `estimated-time`, and character count; `error-banner` and `warning-list` when applicable; pace group with `pace-readout`, segmented mode radios `mode-natural` / `mode-fast` / `mode-instant`, `wpm-slider` and `speed-value` (hidden in Instant), or `instant-hint` in Instant; typos group `typos-off` / `typos-few` / `typos-lots` with `typos-custom` hint (`Custom rates in Settings`) when detailed rates match no preset; primary `pick-button` (**Pick field & type**) with `pick-hint`.
+  - `view-settings`: `settings-back-button`, `reset-settings-button` (**Reset typing defaults**), Appearance theme radios `theme-system` / `theme-light` / `theme-dark`, Typing `countdown-input` (0–15 s) and `lock-keyboard-input` (**Block keys while running**), Detailed rates `mistake-rate-input`, `rewrite-rate-input`, `pause-scale-input`, `rhythm-variation-input`, `punctuation-slowdown-input`, `distraction-rate-input`, `immediate-correction-input`, and `advanced-section` disclosure with range pairs (`key-min`/`key-max`, `backspace-min`/`backspace-max`, `detection-min`/`detection-max`, `comma-min`/`comma-max`, `sentence-min`/`sentence-max`, `paragraph-min`/`paragraph-max`, `distraction-min`/`distraction-max`). Invalid timing blocks picking and is listed in `error-banner`; inline per-field errors are also shown.
+  - `view-picking` (phase `picking`): `status-pill` (`data-phase="picking"`, label `Pick a field`), `session-status-text`, `<kbd>Esc</kbd>` hint, and `cancel-pick-button` (**Cancel**, `Cancelling…` while stopping).
+  - `view-running` (`countdown`, `active`, `paused`): only `status-pill` (`Get ready` / `Typing` / `Paused` with `data-phase`), `time-left`, `progress-bar` (`role="progressbar"`, `aria-valuenow` percent), `progress-text`, `pause-button` (**Pause**, labelled **Continue** while paused), and `stop-button` (**Stop**). No other inputs or links are rendered.
+  - `view-aborted` / `view-error` (terminal `aborted` / `error`): `status-pill` (`Stopped` / `Error`), plain-language reason in `session-status-text`, `resume-button` (**Continue**) only when `phase === 'aborted'` and `sessionState.resumable === true`, and `back-button` (**Back**) to dismiss.
+  - `view-completed` (terminal `completed`): `status-pill` (`Done`), typed-character/elapsed summary in `session-status-text`, and `done-button` (**Done**) to dismiss.
+- **Picking flow.** Clicking `pick-button` recomputes and validates the plan synchronously, sets local phase `picking`, and sends `TG_PICK` with `{ plan, countdownMs, sessionId, theme }` (`theme` is the resolved `light`/`dark`). The countdown starts only inside the content script after a valid pick. `cancelPick()` sends `TG_CANCEL_PICK` and resets locally (with a timeout fallback); the `TG_PICK_CANCELLED` broadcast for the matching `sessionId` resets the panel to idle. An external abort while picking resets to idle and shows `Picker closed — <reason>.` in `error-banner` on the main screen.
+- **Messaging.** Sends `TG_PICK`, `TG_CANCEL_PICK`, `TG_TOGGLE_PAUSE`, `TG_RESUME`, `TG_ABORT`, `TG_SET_SPEED`, `TG_PING`, `TG_GET_STATE`, and `TG_DISMISS_HUD`. The UI no longer exposes live speed trim, so `TG_SET_SPEED` is only a hook/engine capability. Handles `TG_STATE`, `TG_EXTERNAL_ABORT`, and `TG_PICK_CANCELLED`. `dismiss()` is accepted only in terminal phases, sends `TG_DISMISS_HUD`, and returns to idle.
+- **Per-tab hydration.** Reads `?tabId=<id>` from the panel URL (`readPanelTabId`); picking targets that tab when it is a valid http(s) page, else the active http(s) tab. On mount and when the panel becomes visible with no session of its own, it queries the content script's `TG_GET_STATE` and, only if unreachable, accepts the background worker's memory-only cached terminal state. `TG_STATE` is accepted only for the current session id from the owning tab. Commands go to the tab that owns the session. After a terminal phase, the panel accepts only strictly newer sequenced states for the same session when they correspond to an explicit Continue (panel `resumeBusy` or HUD-initiated continuation of a resumable abort); stale, equal-sequence, or foreign-session states are ignored.
+- **Persistence (`src/sidepanel/lib/persistence.ts`).** Storage split:
+  - `typegait.settings` in `chrome.storage.local`, version 2: `{ version: 2, theme: 'system' | 'light' | 'dark', mode: 'natural' | 'fast' | 'instant', timingDraft }` where `timingDraft` holds the string/boolean fields of `TimingDraft` (`mode`, `targetWpm`, `targetDuration`, `countdownSec`, mistake/rewrite/pause/rhythm/punctuation/distraction/immediate-correction fields, the seven advanced min/max delay ranges, `lockKeyboard`, `instant`). `sanitizeSettings` validates field by field, migrates v1 payloads (`profileId` in fast/turbo/warp/lightspeed → `fast`, `timingDraft.instant` → `instant`, otherwise `natural`), drops legacy `seedInput`/`disabledEventIds`/`pins`, and normalizes Instant to `instant: true` with `targetWpm: "10000"`. Explicit v2 `mode` wins.
+  - `typegait.draftText` in `chrome.storage.session`: the pasted draft text only; removed when cleared.
+  - Hydration runs once on mount before any save; saves debounce at 150 ms with a `pagehide` flush; all storage failures are swallowed.
+- **Pace model (`src/sidepanel/lib/pace.ts`).** `NATURAL_WPM = 62`, `FAST_WPM = 140`, `INSTANT_WPM = WPM_MAX = 10000`; `TYPOS_PRESETS` maps Off → (0, 0), Few → (2.2, 1.2), Lots → (4.5, 3) for mistake rate per 100 chars and rewrite rate per 100 words; `modeFromDraft`/`applyMode`/`typosFromDraft`/`applyTypos` derive and apply the UI state; the slider maps positions 0–1000 logarithmically (`wpmToSlider`/`sliderToWpm`), with position 0 = 10 WPM and 1000 = 10,000 WPM.
+- **Plan summary.** Shows word count, estimated time (`~m:ss`), and character count only; WPM/Instant live in `pace-readout`/`speed-value`/`instant-hint`.
 
-Required `data-testid` attributes (contract minimum; the implementation also exposes
-`mode-wpm`, `mode-duration`, `countdown-input`, `live-speed-value`, `reset-timing-button`,
-`clear-text-button`, `reroll-seed-button`, `duration-error`, `countdown-remaining`,
-`infeasible-warning`, `progress-bar`, `session-status-text`, `plan-instant`,
-`instant-hint`, `advanced-section`, `tuning-section`, `seed-section`,
-`timeline-section`, `events-list`, and `pause-list`):
+Required `data-testid` attributes rendered by the Phase 2 UI:
 
-- `text-input`, `seed-input`, `profile-select`
-- `mode-wpm`, `mode-duration`, `wpm-input`, `duration-input`
-- `countdown-input`, `mistake-rate-input`, `rewrite-rate-input`, `pause-scale-input`
-- `lock-keyboard-input`
-- `plan-summary`, `warning-list`, `error-banner`, `status-pill`
-- `start-button`, `stop-button`, `pause-button`, `resume-button`, `live-speed-input`
-- `advanced-section`, `timeline-section`
-- `events-list`, `pause-list`
+- `app`, `view-main`, `view-settings`, `view-picking`, `view-running`, `view-aborted`, `view-error`, `view-completed`
+- `settings-button`, `settings-back-button`, `reset-settings-button`
+- `text-input`, `clear-text-button`, `plan-summary`, `word-count`, `estimated-time`, `error-banner`, `warning-list`, `status-pill`
+- `pace-readout`, `mode-natural`, `mode-fast`, `mode-instant`, `wpm-slider`, `speed-value`, `instant-hint`
+- `typos-off`, `typos-few`, `typos-lots`, `typos-custom`, `pick-button`, `pick-hint`
+- `theme-system`, `theme-light`, `theme-dark`, `countdown-input`, `lock-keyboard-input`, `mistake-rate-input`, `rewrite-rate-input`, `pause-scale-input`, `rhythm-variation-input`, `punctuation-slowdown-input`, `distraction-rate-input`, `immediate-correction-input`, `advanced-section`, `key-min`, `key-max`, `backspace-min`, `backspace-max`, `detection-min`, `detection-max`, `comma-min`, `comma-max`, `sentence-min`, `sentence-max`, `paragraph-min`, `paragraph-max`, `distraction-min`, `distraction-max`
+- `session-status-text`, `cancel-pick-button`, `time-left`, `progress-bar`, `progress-text`, `pause-button`, `stop-button`, `resume-button`, `back-button`, `done-button`
 
-`status-pill` carries `data-phase` with the current UI phase (`idle`, `countdown`,
-`active`, `paused`, `completed`, `aborted`, or `error`).
+`status-pill` carries `data-phase` with the current phase (`idle`, `picking`, `countdown`, `active`, `paused`, `completed`, `aborted`, or `error`).
+
+- **In-page picker and HUD theme.** `TG_PICK` forwards the resolved `theme`; the content script applies it as `data-theme="light|dark"` on the picker root and HUD panel, falling back to `prefers-color-scheme` when omitted.
 
 ## Content script
 
-- Injected programmatically by the popup/side-panel UI via `chrome.scripting.executeScript`.
-- Idempotent initialization (ping first, or guard global flag).
-- Loads a HUD in an open shadow root on host `#typegait-hud-host`: a small warm-neutral
-  progress box with `data-testid="hud"`, status `hud-status`, progress `hud-progress`,
-  one detail line `hud-detail`, buttons `hud-pause`, `hud-resume`, `hud-stop`,
-  `hud-dismiss`, and panel attributes `data-phase`, `data-keyboard-lock="on|off"`, and
-  `data-reason-code` (when aborted/error). The pause button is labelled `Pause` /
-  `Continue` (while paused) and enabled during `countdown`, `active`, and `paused`;
-  `hud-resume` is labelled `Continue` and shown/enabled only when `phase === 'aborted'`
-  and `resumable === true`; `hud-dismiss` appears only in terminal phases.
-- Countdown, then captures `document.activeElement` as the exact locked target.
-- Supported adapters: text-like `<input>` (text/search/email/url/tel), `<textarea>`,
-  and plain `contenteditable`. Password fields, non-editable targets, unsupported input
-  types, nested/rich/multiline contenteditable, non-collapsed selections, hidden targets,
-  `aria-disabled="true"` targets, and `maxLength` overflow are rejected. Existing plain
-  text is allowed when the caret is collapsed: the plan is inserted at the locked caret
-  and the whole field is verified as initial prefix + typed ops + initial suffix. For an
-  empty field the final value equals the plan text.
-- Email inputs have no selection API in Chromium; they use value-only capture and
-  verification with native editing commands and caret sentinel `-1`.
-- Newlines are rejected on single-line inputs and on contenteditable in v0.3 (clear error
-  before any edit). Textarea supports newlines.
-- Capture/preflight rejection (invalid target, hidden target, unsupported newline plan,
-  maxLength, non-collapsed selection) ends in phase `error` with zero edits and reasonCode
-  `unsupported-target`, `target-readonly`, or `selection-moved`. Runtime violations
-  after lock end in phase `aborted`.
-- Target loss, focus change to another element, selection/caret drift, value drift,
-  target DOM removal, navigation/unload, unexpected trusted typing (when keyboard lock is
-  off), or verification failure => hard abort. Page visibility changes, window blur,
-  focus moving to browser UI, and tab activation are not aborts: the locked original tab
-  keeps typing. Closing or navigating the owning tab is still terminal via the background
-  worker and/or `beforeunload`/`pagehide`. Never automatically resumes into a new target
-  or retries. The only continuation is an explicit `TG_RESUME` for a resumable
-  safety-guard abort (below).
-- **Instant execution.** When the armed plan has `timing.instant === true`, after lock
-  the controller runs `runInstantSession`: one non-timed `yieldToMain()` settle, then
-  time-sliced batches bounded by `INSTANT_BATCH_MS = 8` ms and
-  `INSTANT_BATCH_MAX_OPS = 400` operations. Every op still runs the full `guardLock()`
-  check and the same adapter edit with synchronous read-back verification and metrics;
-  pause ops apply no DOM edit. After each batch the HUD updates and state is emitted at
-  most about every 100 ms or on finish. Between batches it yields through
-  `MessageChannel` (fallback `setTimeout(0)` when unavailable), so background-tab timer
-  throttling does not pace typing. Pausing exits the loop; Continue while instant bumps
-  the generation and restarts `runSession(gen, currentOpIndex)` under a fresh generation.
-  Guards, explicit Continue, Stop, and completion behave exactly as in timed mode.
-- **State query.** `TG_GET_STATE` responds synchronously with
-  `{ ok: true, state: SessionState | null }`. `state` is the controller's authoritative
-  current state, including terminal states (retained for panel hydration); it is `null`
-  only when the phase is `idle`.
-- Pause/Continue freezes and resumes the schedule. `TG_TOGGLE_PAUSE` is accepted in
-  `countdown`, `active`, and `paused`:
-  - Paused during `countdown` (before any target lock): the remaining countdown is frozen
-    and reported as `SessionState.countdownRemainingMs`; no field is captured or locked.
-    A later `TG_TOGGLE_PAUSE` (Continue) restarts the countdown for the frozen remainder.
-  - Paused during `active` (after lock): the remaining delay of the current wait is frozen
-    while the field stays locked and guards stay active. Continue resumes from the same
-    remaining delay; elapsed time is not re-run.
-  - Guards, navigation, and supervisor aborts still apply while paused. Page visibility
-    changes and window/tab switches do not abort while paused either.
-- Keyboard lock: while the phase is `countdown`, `active`, or `paused` and the running
-  plan's `timing.lockKeyboard === true`, a window capture `keydown` listener ignores
-  untrusted events, HUD-originated events, pure modifier keys, and the extension command
-  combos (`Alt+Shift+P`, `Alt+Shift+X`), and cancels every other trusted keydown with
-  `preventDefault()`, `stopPropagation()` and `stopImmediatePropagation()` without
-  aborting. With `lockKeyboard === false`, trusted non-modifier typing keys during a
-  locked phase (`active`/`paused` after lock) abort with `input-detected`. Keyboard lock
-  is page-level only: browser/OS-level shortcuts, keys while browser UI has focus, page
-  listeners registered earlier in the capture phase, and non-keyboard input are not
-  prevented and remain guarded by aborts. `SessionState.keyboardLocked` is true while a
-  running phase has lock enabled; the HUD reflects it via `data-keyboard-lock` and its
-  detail/status copy.
-- Resumable safety-guard abort and `TG_RESUME`:
-  - Guard-originated aborts (`focus-change`, `selection-moved`, `input-detected`,
-    `verification-failed`, `target-readonly`, `lock-lost`) call
-    `abortWithRecovery`; when such an abort transitions to `aborted`, the controller
-    retains a recovery snapshot (plan, ops, op count, `currentOpIndex`, locked target,
-    adapter, expected `FieldState`, target label, metrics, elapsed time, speed factor)
-    and emits `SessionState.resumable = true`. User Stop, external/supervisor/tab-close
-    aborts, navigation, capture errors, completion, and teardown never retain a snapshot
-    and are not resumable.
-  - `TG_RESUME` is accepted only while `phase === 'aborted'` with a recovery snapshot.
-    It restores the live refs and runs `guardLock()` to re-verify the same element:
-    connected, visible, editable, focused, exact expected value, and expected
-    caret/selection. On success it clears the snapshot, creates a fresh
-    `TimingScheduler` with the preserved speed factor, sets phase `active`, increments
-    the generation, reattaches safety listeners, emits state, and runs remaining ops
-    from `currentOpIndex`. On failure it clears the snapshot and live plan/target refs,
-    keeps phase `aborted`, records the failure `reasonCode`/`message`, emits a
-    non-resumable state, and returns `{ ok: false, phase, error, reasonCode, message }`
-    with no edits. Response shape: `{ ok: boolean, phase, error?, reasonCode?, message? }`.
-    If called while running it returns `{ ok: false, phase, error: 'A session is already
-    running.' }`; with no snapshot it returns `{ ok: false, phase, error: 'Nothing to
-    continue.' }`.
-  - Every `SessionState` emitted by the controller carries a monotonic per-controller
-    `stateSeq`. `resumable` is true only for `phase === 'aborted'` with a retained
-    snapshot; `keyboardLocked` is true while running with lock enabled.
-- Speed factor (clamped 0.5–2.0) rescales the un-elapsed remainder of the current unpinned
-  wait and all future unpinned ops; pinned waits stay in real time. Factor resets to 1 on
-  each `TG_ARM` and on terminal phases.
-- Sends `TG_STATE` updates (throttled progress, immediate on phase changes; for Instant
-  plans at most about every 100 ms plus batch HUD updates and finish). Active phases
-  (`countdown`/`active`/`paused`) are registered per tab by the background worker in
-  `chrome.storage.session` under `SESSION_STORAGE_KEY` as a JSON-encoded array of
-  `{ tabId, windowId, sessionId }` records (ids only); terminal phases clear the matching
-  tab's record.
+- Injected programmatically by the side-panel UI via `chrome.scripting.executeScript` (ping first, inject if missing). Idempotent initialization.
+- **Picking phase (`TG_PICK`).** `pick(message)` validates the message like `TG_ARM`, adopts the plan/session id, sets phase `picking`, and mounts `FieldPicker` in an open shadow root on host `#typegait-picker-host` without focusing, locking, or editing anything. The picker root `[data-testid="field-picker"]` carries `data-state="ready|valid|invalid"` and optional `data-theme`; it contains `picker-banner` (`Click a text field to type into it. Esc cancels.` / `Click to type here.` / `This field cannot be used. Pick another text field or press Esc.`), `picker-highlight` (`data-kind="valid|invalid"`), and `picker-reason` (hidden unless an editable candidate fails validation).
+  - `checkTarget` validates supported editable controls, visibility, non-HUD nodes, plan preflight (password, unsupported input types, newline-incompatible single-line fields, `maxLength` peak overflow, read-only/disabled), and plain contenteditable markup. Non-editable targets resolve to no candidate (hover shows no highlight; clicking shows banner `That is not a text field. Click a text input, textarea, or editable area.`, root stays `ready`).
+  - Hover highlights valid candidates green and invalid candidates red with the plain reason; clicking an invalid candidate is prevented, leaves the picker active, and explains why. Clicking a valid candidate calls `onSelect` → controller `onPicked`, which re-checks connection/target/inspect, focuses the field, runs adapter `capture()` + `preflight(plan)`, and only then stops the picker and starts the countdown (`beginCountdown(target, countdownMs)`). Any failure keeps the picker active with the reason and zero edits.
+  - `Esc` (window keydown capture) or `TG_CANCEL_PICK` runs `cancelPick()`: only valid in `picking`, tears down picker/plan, sets phase `idle`, clears `sessionId`, and broadcasts `TG_PICK_CANCELLED { sessionId }`. `TG_ABORT` during picking cancels the picker the same way. `TG_ARM`/`TG_PICK` return `{ ok: false, phase, error: 'busy' }` while picking or running. `pick()`/`cancelPick()` return `{ ok, phase, sessionId? }`; `cancelPick()` returns `{ ok: false, phase }` when not picking.
+  - `finishCountdown` verifies the pending picked target is still connected and focused before locking; focus moved away during countdown ends in phase `error` (`focus-change`) with zero edits. `TG_ARM` remains a legacy flow (captures `document.activeElement` at countdown end; no picker) for tests/back-compat.
+- **HUD.** Open shadow root on `#typegait-hud-host`: `data-testid="hud"` (warm-neutral light/dark via `data-theme`, attributes `data-phase`, `data-keyboard-lock="on|off"`, `data-reason-code` when aborted/error), `hud-status`, `hud-progress`, `hud-detail`, and buttons `hud-pause` (**Pause** / **Continue** while paused, enabled in `countdown`/`active`/`paused`), `hud-resume` (**Continue**, shown/enabled only for resumable `aborted`), `hud-stop` (**Stop**), `hud-dismiss` (**Dismiss**, terminal phases only). In terminal phases Pause and Stop are hidden; resumable aborts show Continue and Dismiss, other terminal states show only Dismiss. Typography is 13px with `:focus-visible` outlines. HUD mousedown handlers prevent focus from leaving the locked field.
+- **Capture and adapters.** Countdown ends and the controller captures the target (picked target or focused element), validates visibility/eligibility/preflight, and locks only after every check passes. Supported adapters: text-like `<input>` (text/search/email/url/tel), `<textarea>`, and plain `contenteditable`. Password fields, non-editable targets, unsupported input types, nested/rich/multiline contenteditable, non-collapsed selections, hidden targets, `aria-disabled="true"` targets, and `maxLength` overflow are rejected. Existing plain text is allowed when the caret is collapsed: the plan is inserted at the locked caret and the whole field is verified as initial prefix + typed ops + initial suffix. Email inputs use value-only capture/verification with caret sentinel `-1`. Newlines are rejected on single-line inputs and contenteditable; textarea supports LF.
+- **Error vs abort.** Capture/preflight rejection (invalid target, hidden target, unsupported newline plan, maxLength, non-collapsed selection, focus moved during countdown) ends in phase `error` with zero edits and reasonCode `unsupported-target`, `target-readonly`, `selection-moved`, `focus-change`, `target-gone`, or `error`. Runtime violations after lock end in phase `aborted`.
+- **Aborts and recovery.** Target loss, focus change to another element, selection/caret drift, value drift, target DOM removal, navigation/unload, unexpected trusted typing (when keyboard lock is off), or verification failure hard-abort. Page visibility changes, window blur, focus moving to browser UI, and tab activation are not aborts. Closing or navigating the owning tab is terminal via the background worker and/or `beforeunload`/`pagehide`. Nothing auto-resumes or retries; the only continuation is explicit `TG_RESUME` for a resumable safety-guard abort (below).
+- **Instant execution.** When the armed plan has `timing.instant === true`, after lock the controller runs `runInstantSession`: one non-timed `yieldToMain()` settle, then time-sliced batches bounded by `INSTANT_BATCH_MS = 8` ms and `INSTANT_BATCH_MAX_OPS = 400` operations. Every op still runs `guardLock()` and the same adapter edit with synchronous read-back verification and metrics; pause ops apply no DOM edit. After each batch the HUD updates and state is emitted at most about every 100 ms or on finish. Between batches it yields through `MessageChannel` (fallback `setTimeout(0)`), so background-tab timer throttling does not pace typing. Pausing exits the loop; Continue while instant bumps the generation and restarts `runSession(gen, currentOpIndex)` under a fresh generation. Guards, explicit Continue, Stop, and completion behave as in timed mode.
+- **State query.** `TG_GET_STATE` responds synchronously with `{ ok: true, state: SessionState | null }`; `state` includes terminal states (retained for panel hydration) and is `null` only when idle.
+- **Pause/Continue.** `TG_TOGGLE_PAUSE` is accepted in `countdown`, `active`, and `paused`. Paused during `countdown` (before lock): remaining countdown is frozen and reported as `SessionState.countdownRemainingMs`; no field is captured or locked; Continue restarts the frozen remainder. Paused during `active` (after lock): remainder of the current wait is frozen while the field stays locked and guards stay active; Continue resumes from the same remaining delay. Guards, navigation, and supervisor aborts still apply while paused; visibility changes and tab/window switches do not abort.
+- **Keyboard lock.** In `countdown`/`active`/`paused` with `timing.lockKeyboard === true`, a window capture `keydown` listener ignores untrusted events, HUD-originated events, pure modifier keys, and the extension command combos (`Alt+Shift+P`, `Alt+Shift+X`), and cancels every other trusted keydown with `preventDefault()`, `stopPropagation()` and `stopImmediatePropagation()` without aborting. With `lockKeyboard === false`, trusted non-modifier typing keys during a locked phase abort with `input-detected`. Keyboard lock is page-level only; browser/OS shortcuts, keys while browser UI has focus, earlier capture-phase page listeners, and non-keyboard input are not prevented and remain guarded by aborts. `SessionState.keyboardLocked` is true while a running phase has lock enabled.
+- **Resumable safety-guard abort and `TG_RESUME`.** Guard-originated aborts (`focus-change`, `selection-moved`, `input-detected`, `verification-failed`, `target-readonly`, `lock-lost`) call `abortWithRecovery`; when such an abort transitions to `aborted`, the controller retains a recovery snapshot (plan, ops, op count, `currentOpIndex`, locked target, adapter, expected `FieldState`, target label, metrics, elapsed time, speed factor) and emits `SessionState.resumable = true`. User Stop, external/supervisor/tab-close aborts, navigation, capture errors, completion, and teardown never retain a snapshot. `TG_RESUME` is accepted only while `phase === 'aborted'` with a snapshot: it restores live refs and runs `guardLock()` to re-verify the same element (connected, visible, editable, focused, exact expected value, expected caret/selection). On success it clears the snapshot, creates a fresh `TimingScheduler` with the preserved speed factor, sets phase `active`, increments the generation, reattaches safety listeners, emits state, and runs remaining ops from `currentOpIndex`. On failure it clears the snapshot and live refs, keeps `aborted`, records the failure `reasonCode`/`message`, emits a non-resumable state, and returns `{ ok: false, phase, error, reasonCode, message }` with no edits. Response shape `{ ok, phase, error?, reasonCode?, message? }`; running returns `{ ok: false, phase, error: 'A session is already running.' }`, no snapshot `{ ok: false, phase, error: 'Nothing to continue.' }`. Every emitted `SessionState` carries a monotonic per-controller `stateSeq`.
+- **Speed factor.** `TG_SET_SPEED` (clamped 0.5–2.0, no Phase 2 UI controls it) rescales the un-elapsed remainder of the current unpinned wait and future unpinned ops; pinned waits stay real time; factor resets to 1 on each `TG_ARM`/`TG_PICK` and on terminal phases.
+- **State updates.** Sends `TG_STATE` (throttled progress, immediate on phase changes; Instant at most about every 100 ms plus batch HUD updates and finish). Active phases (`picking`/`countdown`/`active`/`paused`) are registered per tab by the background worker in `chrome.storage.session` under `SESSION_STORAGE_KEY` as a JSON-encoded array of `{ tabId, windowId, sessionId }` records (ids only); terminal phases clear the matching tab's record.
 
 ## Background service worker
 
-- Leaves the toolbar popup to the manifest (`action.default_popup: "popup.html"`) and
-  never calls `setPanelBehavior`. For each http(s) tab it sets optional per-tab side
-  panel options `{ tabId, path: "sidepanel.html?tabId=<tabId>", enabled: true }` on tab
-  activation/update and on install/startup; failures are swallowed.
-- Tracks live sessions in an in-memory Map keyed by tab id plus a memory-only latest
-  state cache per tab. Persists only an ids-only JSON array of `{ tabId, windowId,
-  sessionId }` records under `SESSION_STORAGE_KEY` (`typegait.activeSession`) in
-  `chrome.storage.session`; restores it on worker start and accepts the legacy
-  single-record shape. Never stores text, plans, field values, or URLs.
-- Does **not** abort on tab activation, window focus changes, or page visibility changes.
-  It aborts only the owning session when its tab is removed or reports `status:
-  "loading"`: clear that tab's registration, message the tab `TG_ABORT` when reachable,
-  and broadcast `TG_EXTERNAL_ABORT` to extension pages. Lifecycle events are serialized.
-- Routes `toggle-pause` and `abort-session` commands: with exactly one live session,
-  send to that session's tab directly; otherwise query the active tab
-  (`{ active: true, lastFocusedWindow: true }`) and send there (the content script
-  ignores commands when idle).
-- Answers `TG_GET_STATE` from extension pages asynchronously with
-  `{ ok: true, session, state }` for the requested `tabId` (or sender tab id), where
-  `session` is the live record and `state` is the cached latest state. The cache is
-  memory-only and cleared when the owning tab is removed.
+- Opens the side panel from the toolbar action: calls `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })` on module load, install, and startup (failures swallowed); the manifest declares no `action.default_popup`. For each http(s) tab it sets per-tab side panel options `{ tabId, path: "sidepanel.html?tabId=<tabId>", enabled: true }` on tab activation/update and on install/startup; failures are swallowed.
+- Tracks live sessions in an in-memory Map keyed by tab id plus a memory-only latest state cache per tab. Persists only an ids-only JSON array of `{ tabId, windowId, sessionId }` records under `SESSION_STORAGE_KEY` (`typegait.activeSession`) in `chrome.storage.session`; restores on worker start and accepts the legacy single-record shape. Never stores text, plans, field values, or URLs. Active phases include `picking`, so closing or navigating a tab during picking cancels its picker.
+- Does **not** abort on tab activation, window focus changes, or page visibility changes. It aborts only the owning session when its tab is removed or reports `status: "loading"`: clear that tab's registration and cached state, message the tab `TG_ABORT` when reachable (which cancels a picker during `picking`), and broadcast `TG_EXTERNAL_ABORT` to extension pages. Lifecycle events are serialized.
+- Handles the `TG_PICK_CANCELLED` broadcast from the content script: validates a non-empty `sessionId` and clears the tab's live record and latest state only when the stored record's `sessionId` matches (then rewrites/removes the `typegait.activeSession` array for the sender tab).
+- Routes `toggle-pause` and `abort-session` commands: with exactly one live session, send to that session's tab directly; otherwise query the active tab (`{ active: true, lastFocusedWindow: true }`) and send there (the content script ignores commands when idle; abort cancels an active picker).
+- Answers `TG_GET_STATE` from extension pages asynchronously with `{ ok: true, session, state }` for the requested `tabId` (or sender tab id), where `session` is the live record and `state` is the cached latest state; memory-only and cleared when the owning tab is removed.
 - Has no network access and stores no page content.
 
 ## Build
 
-- `scripts/build.mjs` bundles the three entry points and copies static assets to `dist/`
-  (`sidepanel.html`, `popup.html`, `sidepanel.css`, `manifest.json`, icons); preflight
-  requires `side_panel.default_path: "sidepanel.html"` and
-  `action.default_popup: "popup.html"`.
+- `scripts/build.mjs` bundles the three entry points (`sidepanel`, `content`, `background`) and copies static assets to `dist/` (`sidepanel.html`, `sidepanel.css`, `manifest.json`, icons); preflight requires `side_panel.default_path: "sidepanel.html"` and fails if `action.default_popup` is declared. No source maps.
 - Load unpacked from `dist/`.
-- `scripts/package.mjs` creates a zip under `release/` from `dist/` and requires the
-  `popup.html` output alongside the bundles and `sidepanel.html`.
-- `scripts/make-icons.mjs` generates the toolbar/extension PNG icons in `public/icons/`
-  using only Node built-ins and no PNG metadata.
+- `scripts/package.mjs` zips `dist/` under `release/` and requires `sidepanel.html` plus the three bundles (no `popup.html`).
+- `scripts/make-icons.mjs` generates the toolbar/extension PNG icons in `public/icons/` using only Node built-ins and no PNG metadata.

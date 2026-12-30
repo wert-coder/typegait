@@ -1,12 +1,12 @@
-import { DEFAULT_TIMING, PROFILE_PRESETS } from '../../core';
-import type { ProfileId } from '../../core/types';
+import { DEFAULT_TIMING } from '../../core';
+import { INSTANT_WPM, type MainMode } from './pace';
 import { draftFromTiming, type TimingDraft } from './timingDraft';
 
 /**
  * Side panel persistence.
  *
- * - Settings (pace/timing draft, seed, event toggles, pause pins, profile)
- *   live in chrome.storage.local so they survive browser restarts.
+ * - Settings (appearance, pace mode, and the detailed timing draft) live in
+ *   chrome.storage.local so they survive browser restarts.
  * - Draft text lives only in chrome.storage.session: in-memory for the
  *   browser session, cleared on browser restart, and never exposed to content
  *   scripts (Chrome's default TRUSTED_CONTEXTS access level).
@@ -18,26 +18,25 @@ import { draftFromTiming, type TimingDraft } from './timingDraft';
 
 export const SETTINGS_STORAGE_KEY = 'typegait.settings';
 export const DRAFT_STORAGE_KEY = 'typegait.draftText';
-export const SETTINGS_VERSION = 1 as const;
+export const SETTINGS_VERSION = 2 as const;
 export const DEFAULT_SEED_INPUT = '1337';
+
+export type ThemeSetting = 'system' | 'light' | 'dark';
 
 export interface StoredSettings {
   version: typeof SETTINGS_VERSION;
-  profileId: ProfileId;
+  theme: ThemeSetting;
+  mode: MainMode;
   timingDraft: TimingDraft;
-  seedInput: string;
-  disabledEventIds: string[];
-  pins: Record<string, number>;
 }
 
 const TIMING_DRAFT_KEYS: readonly (keyof TimingDraft)[] = Object.keys(
   draftFromTiming(DEFAULT_TIMING),
 ) as (keyof TimingDraft)[];
 
-const PROFILE_IDS: ReadonlySet<string> = new Set<string>([
-  'custom',
-  ...PROFILE_PRESETS.map((preset) => preset.id),
-]);
+const THEMES: ReadonlySet<string> = new Set<ThemeSetting>(['system', 'light', 'dark']);
+const MODES: ReadonlySet<string> = new Set<MainMode>(['natural', 'fast', 'instant']);
+const LEGACY_FAST_PROFILES: ReadonlySet<string> = new Set(['fast', 'turbo', 'warp', 'lightspeed']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -46,11 +45,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function defaultSettings(): StoredSettings {
   return {
     version: SETTINGS_VERSION,
-    profileId: 'average',
+    theme: 'system',
+    mode: 'natural',
     timingDraft: draftFromTiming(DEFAULT_TIMING),
-    seedInput: DEFAULT_SEED_INPUT,
-    disabledEventIds: [],
-    pins: {},
   };
 }
 
@@ -71,49 +68,32 @@ function sanitizeTimingDraft(raw: unknown): TimingDraft {
   return out as unknown as TimingDraft;
 }
 
-function sanitizeEventIds(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of raw) {
-    if (typeof item !== 'string' || item.length === 0 || item.length > 256 || seen.has(item)) continue;
-    seen.add(item);
-    out.push(item);
-    if (out.length >= 2000) break;
-  }
-  return out;
-}
-
-function sanitizePins(raw: unknown): Record<string, number> {
-  if (!isRecord(raw)) return {};
-  const out: Record<string, number> = {};
-  for (const [id, value] of Object.entries(raw)) {
-    if (id.length === 0 || id.length > 256) continue;
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) continue;
-    out[id] = value;
-  }
-  return out;
+function sanitizeMode(raw: Record<string, unknown>, timingDraft: TimingDraft): MainMode {
+  if (typeof raw.mode === 'string' && MODES.has(raw.mode)) return raw.mode as MainMode;
+  // Migration from v1 (profileId + timingDraft.instant) and partial payloads.
+  if (timingDraft.instant) return 'instant';
+  if (typeof raw.profileId === 'string' && LEGACY_FAST_PROFILES.has(raw.profileId)) return 'fast';
+  return 'natural';
 }
 
 /** Validates an unknown stored value into StoredSettings, field by field. */
 export function sanitizeSettings(raw: unknown): StoredSettings {
   const base = defaultSettings();
   if (!isRecord(raw)) return base;
-  const profileId =
-    typeof raw.profileId === 'string' && PROFILE_IDS.has(raw.profileId)
-      ? (raw.profileId as ProfileId)
-      : base.profileId;
-  const seedInput =
-    typeof raw.seedInput === 'string' && raw.seedInput.length <= 32
-      ? raw.seedInput
-      : base.seedInput;
+  const theme = typeof raw.theme === 'string' && THEMES.has(raw.theme) ? (raw.theme as ThemeSetting) : base.theme;
+  const timingDraft = sanitizeTimingDraft(raw.timingDraft);
+  const mode = sanitizeMode(raw, timingDraft);
+  if (mode === 'instant') {
+    timingDraft.instant = true;
+    timingDraft.targetWpm = String(INSTANT_WPM);
+  } else {
+    timingDraft.instant = false;
+  }
   return {
     version: SETTINGS_VERSION,
-    profileId,
-    timingDraft: sanitizeTimingDraft(raw.timingDraft),
-    seedInput,
-    disabledEventIds: sanitizeEventIds(raw.disabledEventIds),
-    pins: sanitizePins(raw.pins),
+    theme,
+    mode,
+    timingDraft,
   };
 }
 

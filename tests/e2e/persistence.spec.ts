@@ -1,6 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { launchHarness, stopFixtureServer, type Harness } from './helpers';
-import { byTestId, setField, waitForPlan } from './ui';
+import {
+  byTestId,
+  closeSettings,
+  openSettings,
+  setCheckbox,
+  setField,
+  waitForPlan,
+  wpmToSliderPosition,
+} from './ui';
 
 function readStorage(page: Page): Promise<{ local: Record<string, unknown>; session: Record<string, unknown> }> {
   return page.evaluate(async () => {
@@ -29,24 +37,46 @@ test.describe('side panel persistence', () => {
   test('draft text and settings survive closing and reopening the panel', async () => {
     const h = harness!;
     const text = 'Draft survives closing the side panel.';
+    const slider = wpmToSliderPosition(500);
     await setField(h.sidepanel, 'text-input', text);
-    await setField(h.sidepanel, 'wpm-input', 777);
-    await setField(h.sidepanel, 'seed-input', 4242);
-    await byTestId(h.sidepanel, 'lock-keyboard-input').uncheck();
+    await setField(h.sidepanel, 'wpm-slider', slider);
+    await openSettings(h.sidepanel);
+    await setCheckbox(h.sidepanel, 'lock-keyboard-input', false);
+    await byTestId(h.sidepanel, 'theme-dark').evaluate((element) => {
+      (element as HTMLElement).click();
+    });
+    await expect(byTestId(h.sidepanel, 'lock-keyboard-input')).not.toBeChecked();
+    await expect(byTestId(h.sidepanel, 'theme-dark')).toHaveAttribute('aria-checked', 'true');
+    await expect(h.sidepanel.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await closeSettings(h.sidepanel);
     await waitForPlan(h.sidepanel, text);
+    await expect(byTestId(h.sidepanel, 'speed-value')).toHaveText('500 WPM');
 
-    // Settings live in storage.local; draft text lives only in storage.session.
+    // Settings live in storage.local (v2 schema); draft text lives only in storage.session.
     await expect
       .poll(
         async () => {
           const { local, session } = await readStorage(h.sidepanel);
           const settings = local['typegait.settings'] as
-            | { profileId?: string; seedInput?: string; timingDraft?: { targetWpm?: string; lockKeyboard?: boolean } }
+            | {
+                version?: number;
+                theme?: string;
+                mode?: string;
+                timingDraft?: {
+                  mode?: string;
+                  instant?: boolean;
+                  targetWpm?: string;
+                  lockKeyboard?: boolean;
+                };
+              }
             | undefined;
           return (
-            settings?.profileId === 'custom' &&
-            settings.seedInput === '4242' &&
-            settings.timingDraft?.targetWpm === '777' &&
+            settings?.version === 2 &&
+            settings.theme === 'dark' &&
+            settings.mode === 'fast' &&
+            settings.timingDraft?.mode === 'wpm' &&
+            settings.timingDraft?.instant === false &&
+            settings.timingDraft?.targetWpm === '500' &&
             settings.timingDraft?.lockKeyboard === false &&
             session['typegait.draftText'] === text
           );
@@ -66,7 +96,9 @@ test.describe('side panel persistence', () => {
     // and settings before the debounce fires.
     const finalText = 'Closed right after typing — flushed on pagehide.';
     await setField(h.sidepanel, 'text-input', finalText);
-    await byTestId(h.sidepanel, 'lock-keyboard-input').check();
+    await openSettings(h.sidepanel);
+    await setCheckbox(h.sidepanel, 'lock-keyboard-input', true);
+    await expect(byTestId(h.sidepanel, 'lock-keyboard-input')).toBeChecked();
     await h.sidepanel.close();
 
     const reopened = await h.context.newPage();
@@ -75,9 +107,13 @@ test.describe('side panel persistence', () => {
     });
     await byTestId(reopened, 'text-input').waitFor({ state: 'visible', timeout: 15_000 });
     await expect.poll(() => byTestId(reopened, 'text-input').inputValue(), { timeout: 5_000 }).toBe(finalText);
-    await expect(byTestId(reopened, 'wpm-input')).toHaveValue('777');
-    await expect(byTestId(reopened, 'seed-input')).toHaveValue('4242');
+    await expect(byTestId(reopened, 'wpm-slider')).toHaveValue(String(slider));
+    await expect(byTestId(reopened, 'speed-value')).toHaveText('500 WPM');
+    await expect(reopened.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await openSettings(reopened);
     await expect(byTestId(reopened, 'lock-keyboard-input')).toBeChecked();
+    await expect(byTestId(reopened, 'theme-dark')).toHaveAttribute('aria-checked', 'true');
+    await closeSettings(reopened);
 
     // Clearing the text removes the session draft too.
     await byTestId(reopened, 'clear-text-button').click();

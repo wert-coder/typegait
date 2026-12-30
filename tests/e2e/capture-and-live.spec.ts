@@ -2,17 +2,24 @@ import { expect, test, type Page } from '@playwright/test';
 import { launchHarness, stopFixtureServer, type Harness } from './helpers';
 import {
   byTestId,
+  clickInPanel,
   configurePanel,
   delay,
+  dismissCompleted,
   expectNoErrorBanner,
+  expectPickerBanner,
+  expectPickerGone,
+  expectPickerReason,
   hudControl,
+  openPicker,
+  pickerControl,
   pollUntil,
   readFieldValue,
   readPhaseSnapshot,
-  setField,
   startSession,
   waitForPartialTyping,
   waitForPhase,
+  waitForPickerState,
 } from './ui';
 
 // ASCII-only samples keep character counts and typed values deterministic.
@@ -24,7 +31,7 @@ const LIVE_SPEED_TEXT =
 const TAB_SWITCH_TEXT =
   'Switching away from the locked field while typing must keep going in the original tab and leave every other input completely untouched.'; // 142 chars, 21 words
 const INSTANT_TEXT =
-  'Instant mode should clear this whole passage in one burst, keeping every planned slip, backspace, correction and pause without waiting on a clock. It still guards the locked field; focus loss stops immediately, and explicit Continue picks up exactly where typing stopped. Switching tabs never interrupts the run.'; // 312 chars, 52 words
+  'Instant mode should clear this whole passage in one burst, keeping every planned slip, backspace, correction and pause without waiting on a clock. It still guards the locked field; focus loss stops immediately, and explicit Continue picks up exactly where typing stopped. Switching tabs never interrupts the run.'; // 312 chars, 48 words
 
 const INITIAL_TARGET_VALUE = 'ab';
 const INITIAL_CARET_OFFSET = 1;
@@ -59,19 +66,33 @@ async function readFixtureFields(fixture: Page): Promise<FixtureFields> {
   };
 }
 
-async function focusTarget(fixture: Page, selector: string): Promise<void> {
-  await fixture.locator(selector).evaluate((element) => {
-    (element as HTMLElement).focus();
-  });
-}
+/**
+ * While the picker is open, hovering and clicking an invalid field must leave
+ * the session in `picking`, show the plain reason before anything starts, and
+ * never mount the HUD or edit any field.
+ */
+async function expectPickerRejectsWithoutEdits(
+  h: Harness,
+  selector: string,
+  reason: RegExp,
+): Promise<void> {
+  await h.fixture.locator(selector).hover();
+  await waitForPickerState(h.fixture, 'invalid');
+  await expectPickerReason(h.fixture, reason);
 
-/** Waits for a capture/preflight rejection in phase `error` with banner + HUD proof. */
-async function expectCaptureRejected(h: Harness, bannerPattern: RegExp): Promise<void> {
-  await waitForPhase(h.sidepanel, 'error', { timeoutMs: 10_000 });
-  const banner = byTestId(h.sidepanel, 'error-banner');
-  await expect(banner).toBeVisible();
-  await expect(banner).toContainText(bannerPattern);
-  await expect(hudControl(h.fixture, 'hud-status')).toContainText(/error/i);
+  await h.fixture.locator(selector).click();
+  await waitForPickerState(h.fixture, 'invalid');
+  await expectPickerReason(h.fixture, reason);
+  await expect(pickerControl(h.fixture, 'field-picker')).toHaveAttribute('data-theme', 'light');
+
+  // Still picking: no countdown started, no HUD mounted, no panel error view.
+  await expect(byTestId(h.sidepanel, 'view-picking')).toBeVisible();
+  expect((await readPhaseSnapshot(h.sidepanel)).phase).toBe('picking');
+  await expect(h.fixture.locator('#typegait-hud-host')).toHaveCount(0);
+  await expect(h.fixture.locator('#typegait-picker-host')).toHaveCount(1);
+
+  await delay(350);
+  expect(await readFixtureFields(h.fixture)).toEqual(UNTOUCHED_FIELDS);
 }
 
 test.describe('capture guards and live session controls', () => {
@@ -96,10 +117,8 @@ test.describe('capture guards and live session controls', () => {
 
     await configurePanel(h.sidepanel, {
       text: EXISTING_TEXT,
-      seed: 31,
-      profile: 'average',
       wpm: 150,
-      countdownSec: 1,
+      countdownSec: 2,
       mistakeRate: 0,
       rewriteRate: 0,
     });
@@ -139,33 +158,32 @@ test.describe('capture guards and live session controls', () => {
     await expectNoErrorBanner(h.sidepanel);
   });
 
-  test('rejects a focused password field in phase error with zero edits, then re-arms on a supported input', async () => {
+  test('explains why a password field cannot be picked with zero edits, then types into a supported field', async () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: REJECT_TEXT,
-      seed: 17,
-      profile: 'average',
       wpm: 140,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
 
-    await startSession(h.sidepanel, h.fixture, '#password-input');
-    await focusTarget(h.fixture, '#password-input');
-    await expectCaptureRejected(h, /password fields are not supported/i);
+    await openPicker(h.sidepanel, h.fixture);
+    await expect(byTestId(h.sidepanel, 'view-picking')).toBeVisible();
+    expect((await readPhaseSnapshot(h.sidepanel)).phase).toBe('picking');
+    await expect(h.fixture.locator('#typegait-hud-host')).toHaveCount(0);
 
-    await delay(350);
-    expect(await readFixtureFields(h.fixture)).toEqual(UNTOUCHED_FIELDS);
-    expect(await byTestId(h.sidepanel, 'start-button').isEnabled()).toBe(true);
+    await expectPickerRejectsWithoutEdits(h, '#password-input', /password fields are not supported/i);
 
-    // A capture rejection is terminal but re-armable: a fresh session on a
-    // supported field must clear the error and type normally.
-    await h.sidepanel.bringToFront();
-    await expect(byTestId(h.sidepanel, 'start-button')).toBeEnabled();
+    // Esc cancels the picker; the panel returns to idle with the plan intact.
+    await h.fixture.keyboard.press('Escape');
+    await expectPickerGone(h.fixture);
+    await waitForPhase(h.sidepanel, 'idle', { timeoutMs: 5_000 });
+    await expect(byTestId(h.sidepanel, 'view-main')).toBeVisible();
+    await expectNoErrorBanner(h.sidepanel);
+
+    // A fresh pick on a supported field starts the countdown and types normally.
     await startSession(h.sidepanel, h.fixture, '#target-input');
-    await focusTarget(h.fixture, '#target-input');
-
     await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 20_000 });
     expect(await readFixtureFields(h.fixture)).toEqual({
       ...UNTOUCHED_FIELDS,
@@ -174,62 +192,76 @@ test.describe('capture guards and live session controls', () => {
     await expectNoErrorBanner(h.sidepanel);
   });
 
-  test('rejects unsupported targets (number input and non-editable element) at capture with zero edits', async () => {
+  test('rejects unsupported targets (number input and non-editable element) in the picker with zero edits', async () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: REJECT_TEXT,
-      seed: 19,
-      profile: 'average',
       wpm: 140,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
 
-    await startSession(h.sidepanel, h.fixture, '#target-number');
-    await focusTarget(h.fixture, '#target-number');
-    await expectCaptureRejected(h, /unsupported input type "number"/i);
+    await openPicker(h.sidepanel, h.fixture);
+    await expectPickerBanner(h.fixture, /Click a text field/i);
 
+    await expectPickerRejectsWithoutEdits(h, '#target-number', /unsupported input type "number"/i);
+
+    // A focusable non-editable div is not a text field: the banner explains on click
+    // and the picker stays ready for a valid field.
+    await h.fixture.locator('#noneditable').hover();
+    await waitForPickerState(h.fixture, 'ready');
+    await expectPickerBanner(h.fixture, /Click a text field/i);
+    await h.fixture.locator('#noneditable').click();
+    await waitForPickerState(h.fixture, 'ready');
+    await expectPickerBanner(h.fixture, /not a text field/i);
+    await expect(pickerControl(h.fixture, 'picker-reason')).toBeHidden();
+    await expect(byTestId(h.sidepanel, 'view-picking')).toBeVisible();
+    expect((await readPhaseSnapshot(h.sidepanel)).phase).toBe('picking');
+    await expect(h.fixture.locator('#typegait-hud-host')).toHaveCount(0);
     await delay(350);
     expect(await readFixtureFields(h.fixture)).toEqual(UNTOUCHED_FIELDS);
 
-    // Re-arm on a focusable non-editable div: it must also fail before any edit.
-    await h.sidepanel.bringToFront();
-    await expect(byTestId(h.sidepanel, 'start-button')).toBeEnabled();
-    await startSession(h.sidepanel, h.fixture, '#noneditable');
-    await focusTarget(h.fixture, '#noneditable');
-    await expectCaptureRejected(h, /not a supported editable text field/i);
-
-    await delay(350);
-    expect(await readFixtureFields(h.fixture)).toEqual(UNTOUCHED_FIELDS);
+    // The panel's Cancel button also closes the picker and returns to idle.
+    await clickInPanel(h.sidepanel, 'cancel-pick-button');
+    await expectPickerGone(h.fixture);
+    await waitForPhase(h.sidepanel, 'idle', { timeoutMs: 5_000 });
+    await expect(byTestId(h.sidepanel, 'view-main')).toBeVisible();
+    await expectNoErrorBanner(h.sidepanel);
   });
 
-  test('rejects a plan containing newlines on a single-line input with zero edits', async () => {
+  test('rejects a plan containing newlines on a single-line input in the picker, then types it into the textarea', async () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: NEWLINE_TEXT,
-      seed: 23,
-      profile: 'average',
       wpm: 140,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
 
-    await startSession(h.sidepanel, h.fixture, '#target-input');
-    await focusTarget(h.fixture, '#target-input');
-    await expectCaptureRejected(h, /line breaks/i);
+    await openPicker(h.sidepanel, h.fixture);
+    await expectPickerRejectsWithoutEdits(h, '#target-input', /line breaks/i);
 
-    await delay(350);
-    expect(await readFixtureFields(h.fixture)).toEqual(UNTOUCHED_FIELDS);
+    await h.fixture.keyboard.press('Escape');
+    await expectPickerGone(h.fixture);
+    await waitForPhase(h.sidepanel, 'idle', { timeoutMs: 5_000 });
+    await expect(byTestId(h.sidepanel, 'view-main')).toBeVisible();
+
+    // The same multiline plan is accepted by the textarea and typed exactly.
+    await startSession(h.sidepanel, h.fixture, '#target-textarea');
+    await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 25_000 });
+    expect(await readFixtureFields(h.fixture)).toEqual({
+      ...UNTOUCHED_FIELDS,
+      textarea: NEWLINE_TEXT,
+    });
+    await expectNoErrorBanner(h.sidepanel);
   });
 
-  test('live speed trim applies while active and still completes with the exact text', async () => {
+  test('running view shows advancing progress and remaining time, then completes with the exact text', async () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: LIVE_SPEED_TEXT,
-      seed: 29,
-      profile: 'average',
       wpm: 90,
       countdownSec: 1,
       mistakeRate: 0,
@@ -242,22 +274,27 @@ test.describe('capture guards and live session controls', () => {
     });
     await waitForPhase(h.sidepanel, 'active', { timeoutMs: 5_000 });
 
-    // Trim speed up to 1.5x mid-session. The side panel is a background tab at
-    // this point; setField drives the range input without activating it.
-    await setField(h.sidepanel, 'live-speed-input', 1.5);
+    const progressBar = byTestId(h.sidepanel, 'progress-bar');
+    await expect(progressBar).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'progress-text')).toHaveText(/^\d+%$/);
+    await expect(byTestId(h.sidepanel, 'time-left')).toContainText(/left$/);
+    const initial = Number(await progressBar.getAttribute('aria-valuenow'));
+    expect(Number.isFinite(initial)).toBe(true);
+    expect(initial).toBeLessThan(100);
 
-    const applied = await pollUntil(
-      'live speed 1.5x in the side panel and page HUD while active',
+    // Progress advances while typing and the running view stays minimal.
+    const advanced = await pollUntil(
+      'typing progress to advance while active',
       async () => ({
         phase: (await readPhaseSnapshot(h.sidepanel)).phase,
-        readout: ((await byTestId(h.sidepanel, 'live-speed-value').textContent()) ?? '').trim(),
-        hud: ((await hudControl(h.fixture, 'hud-status').textContent()) ?? '').trim(),
+        value: Number(await progressBar.getAttribute('aria-valuenow') ?? '-1'),
+        percentText: ((await byTestId(h.sidepanel, 'progress-text').textContent()) ?? '').trim(),
       }),
       (state) =>
-        state.phase === 'active' && /1\.50/.test(state.readout) && state.hud.includes('1.5'),
-      { timeoutMs: 6_000, intervalMs: 50 },
+        state.phase === 'active' && state.value > initial && /^\d+%$/.test(state.percentText),
+      { timeoutMs: 8_000, intervalMs: 100 },
     );
-    expect(applied.hud).toContain('1.5');
+    expect(advanced.value).toBeGreaterThan(initial);
 
     await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 25_000 });
     expect(await readFixtureFields(h.fixture)).toEqual({
@@ -265,18 +302,6 @@ test.describe('capture guards and live session controls', () => {
       target: LIVE_SPEED_TEXT,
     });
     await expectNoErrorBanner(h.sidepanel);
-
-    // The live speed readout returns to neutral once the session completes.
-    const reset = await pollUntil(
-      'live speed readout reset to 1.00x after completion',
-      async () => ({
-        readout: ((await byTestId(h.sidepanel, 'live-speed-value').textContent()) ?? '').trim(),
-        slider: await byTestId(h.sidepanel, 'live-speed-input').inputValue(),
-      }),
-      (state) => state.readout.includes('1.00') && Number(state.slider) === 1,
-      { timeoutMs: 5_000, intervalMs: 50 },
-    );
-    expect(reset.readout).toMatch(/1\.00/);
   });
 
   test('switching to the side-panel tab while active keeps typing to completion', async () => {
@@ -284,8 +309,6 @@ test.describe('capture guards and live session controls', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: TAB_SWITCH_TEXT,
-      seed: 37,
-      profile: 'average',
       wpm: 180,
       countdownSec: 1,
       mistakeRate: 0,
@@ -322,35 +345,39 @@ test.describe('capture guards and live session controls', () => {
       ...UNTOUCHED_FIELDS,
       target: TAB_SWITCH_TEXT,
     });
-    await expect(byTestId(h.sidepanel, 'start-button')).toBeEnabled();
-    await expect(byTestId(h.sidepanel, 'stop-button')).toBeDisabled();
+    await expect(byTestId(h.sidepanel, 'view-completed')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'done-button')).toBeEnabled();
+    await expect(byTestId(h.sidepanel, 'stop-button')).toHaveCount(0);
     await expectNoErrorBanner(h.sidepanel);
     await expect(hudControl(h.fixture, 'hud-status')).toContainText(/done/i);
+
+    // Done returns to the main screen with the pick button ready again.
+    await dismissCompleted(h.sidepanel);
+    await expect(byTestId(h.sidepanel, 'view-main')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'pick-button')).toBeEnabled();
 
     // Return the fixture tab to the foreground before teardown.
     await h.fixture.bringToFront();
   });
 
-  test('Instant profile types the full plan at copy-paste speed with the panel showing instant state', async () => {
+  test('Instant mode types the full plan with the panel showing instant state', async () => {
     test.setTimeout(60_000);
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: INSTANT_TEXT,
-      seed: 2,
-      profile: 'instant',
+      mode: 'instant',
+      countdownSec: 1,
     });
-    // No timing field was touched after choosing the preset, so Instant stays selected.
-    await expect(byTestId(h.sidepanel, 'profile-select')).toHaveValue('instant');
-    await expect(byTestId(h.sidepanel, 'plan-instant')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'plan-instant')).toContainText(/Instant/i);
+    await expect(byTestId(h.sidepanel, 'mode-instant')).toHaveAttribute('aria-checked', 'true');
+    await expect(byTestId(h.sidepanel, 'pace-readout')).toHaveText('Instant');
     await expect(byTestId(h.sidepanel, 'instant-hint')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'wpm-slider')).toHaveCount(0);
     const summary = (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' ');
-    expect(summary).toContain('Instant copy-paste');
-    expect(summary).not.toContain('WPM active');
-    // The deterministic seed includes slips, a rewind and pause steps even
-    // though every delay collapses to zero.
-    expect(summary).toMatch(/[1-9]\d* mistakes?/);
-    expect(summary).toMatch(/[1-9]\d* rewinds?/);
+    expect(summary).toMatch(/\b48 words\b/i);
+    expect(summary).toMatch(/\b312 characters\b/i);
+    // The redesigned summary shows only word count, ETA and characters.
+    expect(summary).not.toMatch(/WPM/i);
+    expect(summary).not.toMatch(/mistakes?|rewinds?/i);
 
     const startedAt = Date.now();
     await startSession(h.sidepanel, h.fixture, '#target-input');
@@ -362,8 +389,9 @@ test.describe('capture guards and live session controls', () => {
       target: INSTANT_TEXT,
     });
     await expectNoErrorBanner(h.sidepanel);
-    await expect(byTestId(h.sidepanel, 'start-button')).toBeEnabled();
-    await expect(byTestId(h.sidepanel, 'stop-button')).toBeDisabled();
+    await expect(byTestId(h.sidepanel, 'view-completed')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'done-button')).toBeEnabled();
+    await expect(byTestId(h.sidepanel, 'stop-button')).toHaveCount(0);
     await expect(hudControl(h.fixture, 'hud-status')).toContainText(/done/i);
   });
 });

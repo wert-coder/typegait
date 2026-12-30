@@ -1,66 +1,77 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { DEFAULT_TIMING, MAX_INPUT_CHARS, PROFILE_PRESETS, getTimingIssues } from '../core';
-import type { Plan, ProfileId, TimingConfig, TimingMode } from '../core/types';
-import { ErrorBanner } from './components/ErrorBanner';
-import { LockIcon, LogoMark } from './components/Icons';
-import { PlanCard } from './components/PlanCard';
-import { RhythmCard } from './components/RhythmCard';
-import { ScriptCard } from './components/ScriptCard';
-import { TimelineCard } from './components/TimelineCard';
-import { TransportDock } from './components/TransportDock';
-import { WarningList } from './components/WarningList';
+import { DEFAULT_TIMING, MAX_INPUT_CHARS, getTimingIssues } from '../core';
+import type { Plan } from '../core/types';
+import { CompletedView } from './components/CompletedView';
+import { MainView } from './components/MainView';
+import { PickingView } from './components/PickingView';
+import { RunningView } from './components/RunningView';
+import { SettingsView } from './components/SettingsView';
+import { StoppedView } from './components/StoppedView';
 import { useSession } from './hooks/useSession';
-import { isLivePhase } from './lib/chrome';
+import { isBusyPhase } from './lib/chrome';
 import { errorMessage } from './lib/format';
 import {
-  buildPlanSummary,
-  collectWarnings,
-  computePlan,
-  infeasibleWarning,
-  parsePinDraft,
-  safeTextStats,
-} from './lib/plan';
+  applyMode,
+  applyTypos,
+  modeFromDraft,
+  sliderToWpm,
+  typosFromDraft,
+  wpmToSlider,
+  type MainMode,
+  type TyposLevel,
+} from './lib/pace';
 import {
   SETTINGS_VERSION,
+  DEFAULT_SEED_INPUT,
   loadDraftText,
   loadSettings,
   saveDraftText,
   saveSettings,
   type StoredSettings,
+  type ThemeSetting,
 } from './lib/persistence';
-import { buildSessionStatus, computeProgress } from './lib/sessionText';
+import {
+  buildPlanSummary,
+  collectWarnings,
+  computePlan,
+  safeTextStats,
+} from './lib/plan';
+import {
+  buildCompletedSummary,
+  computeProgress,
+  describeStoppedReason,
+  runningTimeLeftText,
+} from './lib/sessionText';
 import {
   cloneTiming,
   draftFromTiming,
-  parseSeedText,
   parseTimingDraft,
-  randomSeed,
-  timingEquals,
   type TimingDraft,
   type TimingDraftFieldKey,
 } from './lib/timingDraft';
 
-/** Plan regeneration debounce (ms) whenever text, timing, seed, toggles or pins change. */
+/** Plan regeneration debounce (ms) whenever text or timing changes. */
 const PLAN_DEBOUNCE_MS = 120;
 /** Debounce (ms) before persisting edits to chrome.storage. */
 const PERSIST_DEBOUNCE_MS = 150;
 
-/** Initial timing is always a deep copy; presets/defaults are never mutated. */
-const INITIAL_TIMING: TimingConfig = cloneTiming(DEFAULT_TIMING);
+const INITIAL_TIMING = cloneTiming(DEFAULT_TIMING);
 const DEFAULT_DURATION_MS = INITIAL_TIMING.targetDurationMs > 0 ? INITIAL_TIMING.targetDurationMs : 60_000;
 
 interface PlanState {
+  /** The text this plan was computed for (empty or stale text hides the plan). */
+  text: string;
   plan: Plan | null;
   errors: string[];
   normalizedWarnings: string[];
 }
 
-const EMPTY_PLAN_STATE: PlanState = { plan: null, errors: [], normalizedWarnings: [] };
-
-function matchingProfile(timing: TimingConfig): ProfileId {
-  const preset = PROFILE_PRESETS.find((candidate) => timingEquals(candidate.timing, timing));
-  return preset ? preset.id : 'custom';
-}
+const EMPTY_PLAN_STATE: PlanState = {
+  text: '',
+  plan: null,
+  errors: [],
+  normalizedWarnings: [],
+};
 
 function uniqueMessages(messages: readonly string[]): string[] {
   const out: string[] = [];
@@ -74,16 +85,25 @@ function uniqueMessages(messages: readonly string[]): string[] {
   return out;
 }
 
+function prefersDark(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
   const [textInput, setTextInput] = useState('');
-  const [seedInput, setSeedInput] = useState('1337');
-  const [profileId, setProfileId] = useState<ProfileId>(() => matchingProfile(INITIAL_TIMING));
   const [timingDraft, setTimingDraft] = useState<TimingDraft>(() => draftFromTiming(INITIAL_TIMING));
+  const [theme, setTheme] = useState<ThemeSetting>('system');
+  const [view, setView] = useState<'main' | 'settings'>('main');
+  const [systemDark, setSystemDark] = useState<boolean>(() => prefersDark());
   const lastValidDurationRef = useRef<number>(DEFAULT_DURATION_MS);
-
-  const [disabledEventIds, setDisabledEventIds] = useState<string[]>([]);
-  const [pins, setPins] = useState<Record<string, number>>({});
-  const [pinDrafts, setPinDrafts] = useState<Record<string, string>>({});
   const [planState, setPlanState] = useState<PlanState>(EMPTY_PLAN_STATE);
 
   const {
@@ -94,17 +114,38 @@ export function App() {
     stopping,
     pauseBusy,
     resumeBusy,
-    liveSpeed,
     countdownRemainingMs,
     start: startSession,
     stop: stopSession,
+    cancelPick,
     togglePause,
     resume: resumeSession,
-    updateLiveSpeed,
+    dismiss,
+    clearError,
   } = useSession();
 
-  const isEmpty = textInput.trim().length === 0;
-  const seedParse = useMemo(() => parseSeedText(seedInput), [seedInput]);
+  const resolvedTheme: 'light' | 'dark' =
+    theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+
+  // Track OS colour preference while the theme is set to "system".
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (): void => setSystemDark(query.matches);
+    onChange();
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', onChange);
+      return () => query.removeEventListener('change', onChange);
+    }
+    return undefined;
+  }, []);
+
+  // Reflect the resolved theme on the document so CSS and form controls match.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-theme', resolvedTheme);
+    root.style.colorScheme = resolvedTheme;
+  }, [resolvedTheme]);
 
   // --- Persistence: settings in storage.local, draft text in storage.session
   // Hydrate once on mount before any save effect may run, so defaults never
@@ -112,14 +153,13 @@ export function App() {
   const hydratedRef = useRef(false);
   const latestDraftRef = useRef(textInput);
   latestDraftRef.current = textInput;
+  const mode = useMemo(() => modeFromDraft(timingDraft), [timingDraft]);
   const latestSettingsRef = useRef<StoredSettings | null>(null);
   latestSettingsRef.current = {
     version: SETTINGS_VERSION,
-    profileId,
+    theme,
+    mode,
     timingDraft,
-    seedInput,
-    disabledEventIds,
-    pins,
   };
 
   useEffect(() => {
@@ -127,12 +167,9 @@ export function App() {
     void (async () => {
       const [settings, draft] = await Promise.all([loadSettings(), loadDraftText()]);
       if (cancelled) return;
-      setSeedInput(settings.seedInput);
-      setProfileId(settings.profileId);
+      setTheme(settings.theme);
       setTimingDraft(settings.timingDraft);
-      setDisabledEventIds(settings.disabledEventIds);
-      setPins(settings.pins);
-      const parsed = parseTimingDraft(settings.timingDraft, lastValidDurationRef.current);
+      const parsed = parseTimingDraft(settings.timingDraft, DEFAULT_DURATION_MS);
       if (parsed.validDurationMs !== null) lastValidDurationRef.current = parsed.validDurationMs;
       setTextInput(draft);
       hydratedRef.current = true;
@@ -145,17 +182,11 @@ export function App() {
   useEffect(() => {
     if (!hydratedRef.current) return;
     const handle = window.setTimeout(() => {
-      void saveSettings({
-        version: SETTINGS_VERSION,
-        profileId,
-        timingDraft,
-        seedInput,
-        disabledEventIds,
-        pins,
-      });
+      const settings = latestSettingsRef.current;
+      if (settings) void saveSettings(settings);
     }, PERSIST_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
-  }, [profileId, timingDraft, seedInput, disabledEventIds, pins]);
+  }, [theme, mode, timingDraft]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
@@ -183,7 +214,9 @@ export function App() {
     [timingDraft],
   );
   useEffect(() => {
-    if (parsedTiming.validDurationMs !== null) lastValidDurationRef.current = parsedTiming.validDurationMs;
+    if (parsedTiming.validDurationMs !== null) {
+      lastValidDurationRef.current = parsedTiming.validDurationMs;
+    }
   }, [parsedTiming.validDurationMs]);
 
   const timing = parsedTiming.timing;
@@ -195,312 +228,296 @@ export function App() {
       return [`Timing check failed: ${errorMessage(error)}`];
     }
   }, [timing]);
+  const timingErrors = useMemo(
+    () => uniqueMessages([...parsedTiming.errors, ...timingIssues]),
+    [parsedTiming.errors, timingIssues],
+  );
 
   // --- Debounced plan generation ------------------------------------------
+  const isEmpty = textInput.trim().length === 0;
   useEffect(() => {
-    if (isEmpty) {
+    if (isEmpty || !timing || timingIssues.length > 0) {
       setPlanState((prev) =>
-        prev.plan === null && prev.errors.length === 0 && prev.normalizedWarnings.length === 0
+        prev.text === textInput &&
+        prev.plan === null &&
+        prev.errors.length === 0 &&
+        prev.normalizedWarnings.length === 0
           ? prev
-          : EMPTY_PLAN_STATE,
-      );
-      return;
-    }
-    if (!timing || timingIssues.length > 0 || seedParse.error !== null) {
-      // Invalid numeric input, seed or timing: no plan until resolved.
-      setPlanState((prev) =>
-        prev.plan === null && prev.errors.length === 0 && prev.normalizedWarnings.length === 0
-          ? prev
-          : EMPTY_PLAN_STATE,
+          : { text: textInput, plan: null, errors: [], normalizedWarnings: [] },
       );
       return;
     }
     const handle = window.setTimeout(() => {
-      const result = computePlan({ text: textInput, timing, seedInput, disabledEventIds, pins });
+      const result = computePlan({
+        text: textInput,
+        timing,
+        seedInput: DEFAULT_SEED_INPUT,
+        disabledEventIds: [],
+        pins: {},
+      });
       setPlanState({
+        text: textInput,
         plan: result.plan,
         errors: result.errors,
         normalizedWarnings: result.normalizedWarnings,
       });
     }, PLAN_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
-  }, [isEmpty, textInput, timing, timingIssues, seedInput, seedParse.error, disabledEventIds, pins]);
+  }, [isEmpty, textInput, timing, timingIssues]);
 
-  const plan = planState.plan;
+  const planReady = planState.text === textInput;
+  const plan = planReady ? planState.plan : null;
+  const pending = !isEmpty && !planReady && timingErrors.length === 0;
   const planSummary = useMemo(() => (plan ? buildPlanSummary(plan) : null), [plan]);
-  const infeasible = useMemo(() => (plan ? infeasibleWarning(plan) : null), [plan]);
   const warnings = useMemo(
-    () => collectWarnings(plan, planState.normalizedWarnings, isEmpty),
-    [plan, planState.normalizedWarnings, isEmpty],
+    () => collectWarnings(plan, planReady ? planState.normalizedWarnings : [], isEmpty || !planReady),
+    [plan, planReady, planState.normalizedWarnings, isEmpty],
   );
   const liveStats = useMemo(() => safeTextStats(textInput), [textInput]);
 
   // --- Errors / readiness --------------------------------------------------
   const planErrors = useMemo(() => {
-    if (isEmpty) return [];
-    const messages: string[] = [];
-    for (const error of parsedTiming.errors) messages.push(error);
-    for (const issue of timingIssues) messages.push(issue);
-    if (seedParse.error) messages.push(seedParse.error);
-    for (const error of planState.errors) messages.push(error);
+    const messages: string[] = [...timingErrors];
+    if (planReady) {
+      for (const error of planState.errors) messages.push(error);
+    }
     // Defensive: input/engine NUL rejection can also surface via normalizeInput.
-    if (textInput.includes('\u0000') && !messages.some((message) => /NUL/i.test(message))) {
+    if (!isEmpty && textInput.includes('\u0000') && !messages.some((message) => /NUL/i.test(message))) {
       messages.push('Input text contains a NUL character (U+0000), which is not supported.');
     }
     return uniqueMessages(messages);
-  }, [isEmpty, parsedTiming.errors, timingIssues, seedParse.error, planState.errors, textInput]);
+  }, [isEmpty, timingErrors, planReady, planState.errors, textInput]);
 
-  const errors = useMemo(() => {
-    const all = [...planErrors];
-    if (sessionError) all.push(sessionError);
-    return uniqueMessages(all);
-  }, [planErrors, sessionError]);
+  const errors = useMemo(
+    () => uniqueMessages(sessionError ? [...planErrors, sessionError] : planErrors),
+    [planErrors, sessionError],
+  );
 
-  const live = isLivePhase(phase);
-  const locked = live || arming;
-  const planIsValid =
-    !isEmpty && timing !== null && parsedTiming.errors.length === 0 && timingIssues.length === 0 && seedParse.error === null && plan !== null && planState.errors.length === 0;
-  const canStart = planIsValid && plan !== null && plan.stats.feasible && !live && !arming;
+  const canPick =
+    !isEmpty &&
+    planReady &&
+    plan !== null &&
+    planState.errors.length === 0 &&
+    timingErrors.length === 0 &&
+    plan.stats.feasible &&
+    !arming &&
+    !isBusyPhase(phase);
 
-  let startHint = 'Send the plan to the active web page and start the countdown.';
-  if (live) startHint = 'Stop the current session before starting another.';
-  else if (arming) startHint = 'Checking the page…';
-  else if (isEmpty) startHint = 'Paste text to build a plan first.';
-  else if (errors.length > 0 || planErrors.length > 0) startHint = 'Resolve the blocking issues before starting.';
-  else if (plan && !plan.stats.feasible) startHint = 'Target timing is out of range for this text.';
+  const typos = useMemo(() => typosFromDraft(timingDraft), [timingDraft]);
+  const speedRaw = timingDraft.targetWpm.trim();
+  const speedNumber = speedRaw === '' ? Number.NaN : Number(speedRaw);
+  const speedWpm = Number.isFinite(speedNumber)
+    ? Math.max(10, Math.min(10_000, Math.round(speedNumber)))
+    : 62;
 
-  const statusText = buildSessionStatus({
-    phase,
-    plan,
-    sessionState,
-    countdownRemainingMs,
-    arming,
-    stopping,
-    sessionError,
-  });
   const progress = computeProgress(phase, plan, sessionState);
+  const resumable = phase === 'aborted' && sessionState?.resumable === true;
 
-  // --- Text & seed handlers ------------------------------------------------
-  const handleTextChange = useCallback((value: string) => {
-    // Raw script edits keep the event toggles and pause pins: those settings
-    // are keyed by deterministic ids and stay meaningful while refining text.
-    // The explicit Clear button resets them along with the script.
-    setTextInput(value);
-  }, []);
+  // Any non-idle session view takes over from settings.
+  useEffect(() => {
+    if (phase !== 'idle' && view !== 'main') setView('main');
+  }, [phase, view]);
+
+  // --- Text handlers -------------------------------------------------------
+  const handleTextChange = useCallback(
+    (value: string) => {
+      setTextInput(value);
+      clearError();
+    },
+    [clearError],
+  );
 
   const handleClearText = useCallback(() => {
     setTextInput('');
-    setDisabledEventIds([]);
-    setPins({});
-    setPinDrafts({});
-  }, []);
+    clearError();
+  }, [clearError]);
 
-  const handleSeedChange = useCallback((value: string) => setSeedInput(value), []);
-  const handleRerollSeed = useCallback(() => setSeedInput(String(randomSeed())), []);
-
-  // --- Timing handlers -------------------------------------------------------
-  const handleProfileChange = useCallback((next: ProfileId) => {
-    if (next === 'custom') {
-      setProfileId('custom');
-      return;
-    }
-    const preset = PROFILE_PRESETS.find((candidate) => candidate.id === next);
-    if (!preset) return;
-    // Deep copy: the preset object is never handed to state or the engine.
-    const copy = cloneTiming(preset.timing);
-    setProfileId(preset.id);
-    setTimingDraft(draftFromTiming(copy));
-    if (copy.targetDurationMs > 0) lastValidDurationRef.current = copy.targetDurationMs;
-  }, []);
-
-  const handleDraftField = useCallback((key: TimingDraftFieldKey, value: string) => {
-    setTimingDraft((prev) => {
-      if (prev[key] === value) return prev;
-      const next = { ...prev, [key]: value };
-      // Editing the pacing target leaves Instant mode; randomness/pause knobs
-      // still apply to the instant plan.
-      if (key === 'targetWpm' || key === 'targetDuration') next.instant = false;
-      return next;
-    });
-    setProfileId('custom');
-  }, []);
-
-  const handleLockKeyboardChange = useCallback((enabled: boolean) => {
-    setTimingDraft((prev) => (prev.lockKeyboard === enabled ? prev : { ...prev, lockKeyboard: enabled }));
-    setProfileId('custom');
-  }, []);
-
+  // --- Pace / timing handlers ---------------------------------------------
   const handleModeChange = useCallback(
-    (mode: TimingMode) => {
-      if (timingDraft.mode === mode) return;
-      setTimingDraft((prev) => ({ ...prev, mode, instant: false }));
-      setProfileId('custom');
+    (next: MainMode) => {
+      setTimingDraft((prev) => applyMode(prev, next));
+      clearError();
     },
-    [timingDraft.mode],
+    [clearError],
+  );
+
+  const handleSpeedInput = useCallback(
+    (position: number) => {
+      const wpm = sliderToWpm(position);
+      setTimingDraft((prev) => {
+        const targetWpm = String(wpm);
+        if (!prev.instant && prev.mode === 'wpm' && prev.targetWpm === targetWpm) return prev;
+        return { ...prev, mode: 'wpm', instant: false, targetWpm };
+      });
+      clearError();
+    },
+    [clearError],
+  );
+
+  const handleTyposChange = useCallback(
+    (level: TyposLevel) => {
+      setTimingDraft((prev) => applyTypos(prev, level));
+      clearError();
+    },
+    [clearError],
+  );
+
+  const handleDraftField = useCallback(
+    (key: TimingDraftFieldKey, value: string) => {
+      setTimingDraft((prev) => {
+        if (prev[key] === value) return prev;
+        const next = { ...prev, [key]: value };
+        // Editing the pacing target leaves Instant mode; randomness/pause knobs
+        // still apply to the instant plan.
+        if (key === 'targetWpm' || key === 'targetDuration') next.instant = false;
+        return next;
+      });
+      clearError();
+    },
+    [clearError],
+  );
+
+  const handleLockKeyboardChange = useCallback(
+    (enabled: boolean) => {
+      setTimingDraft((prev) => (prev.lockKeyboard === enabled ? prev : { ...prev, lockKeyboard: enabled }));
+      clearError();
+    },
+    [clearError],
   );
 
   const handleResetTiming = useCallback(() => {
     const fresh = cloneTiming(DEFAULT_TIMING);
     setTimingDraft(draftFromTiming(fresh));
-    setProfileId(matchingProfile(fresh));
     if (fresh.targetDurationMs > 0) lastValidDurationRef.current = fresh.targetDurationMs;
+    clearError();
+  }, [clearError]);
+
+  const handleThemeChange = useCallback((next: ThemeSetting) => {
+    setTheme(next);
   }, []);
 
-  // --- Timeline handlers -----------------------------------------------------
-  const handleToggleEvent = useCallback((eventId: string, enabled: boolean) => {
-    setDisabledEventIds((prev) => {
-      const alreadyDisabled = prev.includes(eventId);
-      if (enabled) return alreadyDisabled ? prev.filter((id) => id !== eventId) : prev;
-      return alreadyDisabled ? prev : [...prev, eventId];
-    });
-  }, []);
+  const handleOpenSettings = useCallback(() => setView('settings'), []);
+  const handleCloseSettings = useCallback(() => setView('main'), []);
 
-  const handlePinInput = useCallback((opId: string, raw: string) => {
-    setPinDrafts((prev) => ({ ...prev, [opId]: raw }));
-    const parsed = parsePinDraft(raw);
-    setPins((prev) => {
-      // Keep any existing pin while the draft is temporarily invalid.
-      if (parsed.value === null) return prev;
-      if (prev[opId] === parsed.value) return prev;
-      return { ...prev, [opId]: parsed.value };
-    });
-  }, []);
-
-  const handlePinReset = useCallback((opId: string) => {
-    setPinDrafts((prev) => {
-      if (!(opId in prev)) return prev;
-      const next = { ...prev };
-      delete next[opId];
-      return next;
-    });
-    setPins((prev) => {
-      if (!(opId in prev)) return prev;
-      const next = { ...prev };
-      delete next[opId];
-      return next;
-    });
-  }, []);
-
-  // --- Start: re-validate synchronously so the armed plan always matches the inputs.
-  const handleStart = useCallback(async () => {
-    if (arming || isLivePhase(phase) || isEmpty) return;
+  // --- Pick: re-validate synchronously so the picked plan matches the inputs.
+  const handlePick = useCallback(() => {
+    if (arming || isBusyPhase(phase) || isEmpty) return;
     const parsedNow = parseTimingDraft(timingDraft, lastValidDurationRef.current);
     if (!parsedNow.timing) {
-      setPlanState(EMPTY_PLAN_STATE);
+      setPlanState({ text: textInput, plan: null, errors: parsedNow.errors, normalizedWarnings: [] });
       return;
     }
-    const computed = computePlan({ text: textInput, timing: parsedNow.timing, seedInput, disabledEventIds, pins });
+    const computed = computePlan({
+      text: textInput,
+      timing: parsedNow.timing,
+      seedInput: DEFAULT_SEED_INPUT,
+      disabledEventIds: [],
+      pins: {},
+    });
     setPlanState({
+      text: textInput,
       plan: computed.plan,
       errors: computed.errors,
       normalizedWarnings: computed.normalizedWarnings,
     });
     if (!computed.plan || computed.errors.length > 0 || !computed.plan.stats.feasible) return;
-    await startSession(computed.plan);
-  }, [arming, phase, isEmpty, timingDraft, textInput, seedInput, disabledEventIds, pins, startSession]);
+    setView('main');
+    void startSession(computed.plan, { theme: resolvedTheme });
+  }, [arming, phase, isEmpty, timingDraft, textInput, resolvedTheme, startSession]);
 
-  const handleStop = useCallback(() => {
-    void stopSession();
-  }, [stopSession]);
-
-  const handleTogglePause = useCallback(() => {
-    void togglePause();
-  }, [togglePause]);
-
-  const handleResume = useCallback(() => {
-    void resumeSession();
-  }, [resumeSession]);
+  let content;
+  if (phase === 'picking') {
+    content = (
+      <PickingView
+        stopping={stopping}
+        onCancel={() => {
+          void cancelPick();
+        }}
+      />
+    );
+  } else if (phase === 'countdown' || phase === 'active' || phase === 'paused') {
+    content = (
+      <RunningView
+        phase={phase}
+        progress={progress}
+        timeLeftText={runningTimeLeftText(phase, plan, sessionState, countdownRemainingMs)}
+        pauseBusy={pauseBusy}
+        stopping={stopping}
+        onTogglePause={() => {
+          void togglePause();
+        }}
+        onStop={() => {
+          void stopSession();
+        }}
+      />
+    );
+  } else if (phase === 'completed') {
+    content = (
+      <CompletedView summary={buildCompletedSummary(plan, sessionState)} onDone={dismiss} />
+    );
+  } else if (phase === 'aborted' || phase === 'error') {
+    content = (
+      <StoppedView
+        phase={phase}
+        reasonText={describeStoppedReason(phase, sessionState, sessionError)}
+        resumable={resumable}
+        resumeBusy={resumeBusy}
+        onResume={() => {
+          void resumeSession();
+        }}
+        onBack={dismiss}
+      />
+    );
+  } else if (view === 'settings') {
+    content = (
+      <SettingsView
+        draft={timingDraft}
+        parsed={parsedTiming}
+        errors={timingErrors}
+        theme={theme}
+        onThemeChange={handleThemeChange}
+        onDraftField={handleDraftField}
+        onLockKeyboardChange={handleLockKeyboardChange}
+        onReset={handleResetTiming}
+        onBack={handleCloseSettings}
+      />
+    );
+  } else {
+    content = (
+      <MainView
+        text={textInput}
+        maxChars={MAX_INPUT_CHARS}
+        stats={liveStats}
+        etaText={planSummary?.etaText ?? null}
+        mode={mode}
+        speedWpm={speedWpm}
+        sliderValue={wpmToSlider(speedWpm)}
+        typos={typos}
+        errors={errors}
+        warnings={warnings}
+        canPick={canPick}
+        pending={pending}
+        arming={arming}
+        onTextChange={handleTextChange}
+        onClear={handleClearText}
+        onModeChange={handleModeChange}
+        onSpeedInput={handleSpeedInput}
+        onTyposChange={handleTyposChange}
+        onPick={handlePick}
+        onOpenSettings={handleOpenSettings}
+      />
+    );
+  }
 
   return (
-    <form
+    <div
       class="app"
-      data-live={live ? 'true' : 'false'}
-      noValidate
-      onSubmit={(event) => event.preventDefault()}
+      data-phase={phase}
+      data-view={view}
+      data-theme={resolvedTheme}
+      data-testid="app"
     >
-      <header class="topbar">
-        <div class="brand">
-          <LogoMark class="brand__mark" />
-          <h1 class="brand__name">Typegait</h1>
-        </div>
-        <span class="local-chip" title="Nothing leaves this browser">
-          <LockIcon class="icon icon--xs" />
-          <span>Local only</span>
-        </span>
-      </header>
-
-      <main class="workspace">
-        <ErrorBanner errors={errors} />
-
-        <ScriptCard
-          value={textInput}
-          stats={liveStats}
-          maxChars={MAX_INPUT_CHARS}
-          seed={seedInput}
-          seedInvalid={!isEmpty && seedParse.error !== null}
-          disabled={locked}
-          onChange={handleTextChange}
-          onClear={handleClearText}
-          onSeedChange={handleSeedChange}
-          onRerollSeed={handleRerollSeed}
-        />
-
-        <RhythmCard
-          draft={timingDraft}
-          parsed={parsedTiming}
-          profileId={profileId}
-          plan={plan}
-          locked={locked}
-          onProfileChange={handleProfileChange}
-          onDraftField={handleDraftField}
-          onModeChange={handleModeChange}
-          onLockKeyboardChange={handleLockKeyboardChange}
-          onResetTiming={handleResetTiming}
-        />
-
-        <WarningList warnings={warnings} />
-
-        <TimelineCard
-          plan={plan}
-          disabledEventIds={disabledEventIds}
-          pins={pins}
-          pinDrafts={pinDrafts}
-          locked={locked}
-          onToggleEvent={handleToggleEvent}
-          onPinInput={handlePinInput}
-          onPinReset={handlePinReset}
-        />
-      </main>
-
-      <TransportDock
-        phase={phase}
-        statusText={statusText}
-        sessionState={sessionState}
-        progress={progress}
-        countdownRemainingMs={countdownRemainingMs}
-        liveSpeed={liveSpeed}
-        canStart={canStart}
-        startHint={startHint}
-        arming={arming}
-        stopping={stopping}
-        pauseBusy={pauseBusy}
-        resumeBusy={resumeBusy}
-        onStart={() => {
-          void handleStart();
-        }}
-        onStop={handleStop}
-        onTogglePause={handleTogglePause}
-        onResume={handleResume}
-        onLiveSpeed={updateLiveSpeed}
-      >
-        <PlanCard
-          plan={plan}
-          summary={planSummary}
-          empty={isEmpty}
-          blocked={planErrors.length > 0}
-          infeasible={infeasible}
-        />
-      </TransportDock>
-    </form>
+      {content}
+    </div>
   );
 }

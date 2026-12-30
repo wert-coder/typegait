@@ -13,6 +13,8 @@ export interface HudView {
   resumable?: boolean;
   /** True while physical keyboard input is blocked during the live session. */
   keyboardLocked?: boolean;
+  /** Resolved side-panel theme; omitted falls back to prefers-color-scheme. */
+  theme?: 'light' | 'dark';
 }
 
 export interface HudCallbacks {
@@ -32,104 +34,160 @@ export const HUD_HOST_ID = 'typegait-hud-host';
 const HUD_CSS = `
 :host { all: initial; }
 .tg-hud {
+  --tg-surface: #fffdf9;
+  --tg-surface-2: #f6f0e7;
+  --tg-ink: #2b2622;
+  --tg-muted: #6b6055;
+  --tg-border: rgba(74, 60, 46, 0.18);
+  --tg-line: rgba(74, 60, 46, 0.10);
+  --tg-accent: #bc4f2b;
+  --tg-accent-hover: #a44323;
+  --tg-accent-ink: #fffaf4;
+  --tg-ok: #3f6f54;
+  --tg-ok-soft: rgba(63, 111, 84, 0.15);
+  --tg-warn: #c1872a;
+  --tg-warn-soft: rgba(193, 135, 42, 0.16);
+  --tg-danger: #b5453a;
+  --tg-danger-soft: rgba(181, 69, 58, 0.12);
+  --tg-shadow: 0 10px 28px rgba(62, 48, 34, 0.18), 0 1px 3px rgba(62, 48, 34, 0.10);
   pointer-events: auto;
   box-sizing: border-box;
-  width: 252px;
+  width: 268px;
   max-width: calc(100vw - 24px);
-  padding: 9px 10px 9px;
+  padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid rgba(74, 60, 46, 0.16);
-  background: #fffdf9;
-  color: #2b2622;
-  font: 12px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  box-shadow: 0 10px 28px rgba(62, 48, 34, 0.16), 0 1px 3px rgba(62, 48, 34, 0.10);
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  box-shadow: var(--tg-shadow);
   text-align: left;
   user-select: none;
   -webkit-user-select: none;
 }
-.tg-row { display: flex; align-items: flex-start; gap: 7px; }
+.tg-hud[data-theme="dark"] {
+  --tg-surface: #211e1b;
+  --tg-surface-2: #2a2622;
+  --tg-ink: #f3ede5;
+  --tg-muted: #c4b8a9;
+  --tg-border: rgba(243, 237, 229, 0.16);
+  --tg-line: rgba(243, 237, 229, 0.10);
+  --tg-accent: #e8784f;
+  --tg-accent-hover: #f28b64;
+  --tg-accent-ink: #1b1512;
+  --tg-ok: #7ec89f;
+  --tg-ok-soft: rgba(126, 200, 159, 0.16);
+  --tg-warn: #e2b45c;
+  --tg-warn-soft: rgba(226, 180, 92, 0.16);
+  --tg-danger: #f08a7e;
+  --tg-danger-soft: rgba(240, 138, 126, 0.14);
+  --tg-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+@media (prefers-color-scheme: dark) {
+  .tg-hud:not([data-theme="light"]) {
+    --tg-surface: #211e1b;
+    --tg-surface-2: #2a2622;
+    --tg-ink: #f3ede5;
+    --tg-muted: #c4b8a9;
+    --tg-border: rgba(243, 237, 229, 0.16);
+    --tg-line: rgba(243, 237, 229, 0.10);
+    --tg-accent: #e8784f;
+    --tg-accent-hover: #f28b64;
+    --tg-accent-ink: #1b1512;
+    --tg-ok: #7ec89f;
+    --tg-ok-soft: rgba(126, 200, 159, 0.16);
+    --tg-warn: #e2b45c;
+    --tg-warn-soft: rgba(226, 180, 92, 0.16);
+    --tg-danger: #f08a7e;
+    --tg-danger-soft: rgba(240, 138, 126, 0.14);
+    --tg-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+}
+.tg-row { display: flex; align-items: flex-start; gap: 8px; }
 .tg-dot {
   flex: 0 0 auto;
-  width: 7px; height: 7px; margin-top: 4px;
+  width: 8px; height: 8px; margin-top: 4px;
   border-radius: 50%;
-  background: #c1872a;
-  box-shadow: 0 0 0 2.5px rgba(193, 135, 42, 0.15);
+  background: var(--tg-warn);
+  box-shadow: 0 0 0 3px var(--tg-warn-soft);
 }
-.tg-hud[data-phase="active"] .tg-dot { background: #3f6f54; box-shadow: 0 0 0 2.5px rgba(63, 111, 84, 0.15); }
-.tg-hud[data-phase="completed"] .tg-dot { background: #3f6f54; box-shadow: 0 0 0 2.5px rgba(63, 111, 84, 0.15); }
-.tg-hud[data-phase="paused"] .tg-dot { background: #c1872a; box-shadow: 0 0 0 2.5px rgba(193, 135, 42, 0.16); }
+.tg-hud[data-phase="active"] .tg-dot,
+.tg-hud[data-phase="completed"] .tg-dot { background: var(--tg-ok); box-shadow: 0 0 0 3px var(--tg-ok-soft); }
+.tg-hud[data-phase="paused"] .tg-dot { background: var(--tg-warn); box-shadow: 0 0 0 3px var(--tg-warn-soft); }
 .tg-hud[data-phase="aborted"] .tg-dot,
-.tg-hud[data-phase="error"] .tg-dot { background: #b5453a; box-shadow: 0 0 0 2.5px rgba(181, 69, 58, 0.15); }
+.tg-hud[data-phase="error"] .tg-dot { background: var(--tg-danger); box-shadow: 0 0 0 3px var(--tg-danger-soft); }
 .tg-hud[data-keyboard-lock="on"] .tg-status::after {
   content: " · keys locked";
   font-weight: 500;
-  color: #8a7c6d;
+  color: var(--tg-muted);
 }
 .tg-status {
   flex: 1 1 auto;
   min-width: 0;
-  font-weight: 600;
-  font-size: 12px;
+  font-weight: 650;
+  font-size: 13px;
   letter-spacing: -0.005em;
-  color: #2b2622;
+  color: var(--tg-ink);
   overflow-wrap: anywhere;
 }
 .tg-progress {
-  height: 3px; margin: 7px 0 5px;
+  height: 5px; margin: 9px 0 7px;
   border-radius: 999px;
-  background: rgba(43, 38, 34, 0.10);
+  background: var(--tg-line);
   overflow: hidden;
 }
 .tg-progress-fill {
   height: 100%; width: 0%;
   border-radius: inherit;
-  background: #bc4f2b;
+  background: var(--tg-accent);
   transition: width 80ms linear;
 }
-.tg-hud[data-phase="paused"] .tg-progress-fill { background: #c1872a; }
-.tg-hud[data-phase="completed"] .tg-progress-fill { background: #3f6f54; }
+.tg-hud[data-phase="paused"] .tg-progress-fill { background: var(--tg-warn); }
+.tg-hud[data-phase="completed"] .tg-progress-fill { background: var(--tg-ok); }
 .tg-hud[data-phase="aborted"] .tg-progress-fill,
-.tg-hud[data-phase="error"] .tg-progress-fill { background: #b5453a; }
+.tg-hud[data-phase="error"] .tg-progress-fill { background: var(--tg-danger); }
 .tg-detail {
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: #7d7063;
+  font-size: 13px;
+  line-height: 1.42;
+  color: var(--tg-muted);
   overflow-wrap: anywhere;
 }
 .tg-actions {
-  display: flex; align-items: center; gap: 5px;
-  margin-top: 7px;
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 9px;
 }
 .tg-btn {
   appearance: none;
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 650;
   line-height: 1.2;
-  min-height: 26px;
-  padding: 4px 9px;
-  border-radius: 7px;
-  border: 1px solid rgba(74, 60, 46, 0.18);
-  background: #f7f1e8;
-  color: #2b2622;
+  min-height: 30px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-2);
+  color: var(--tg-ink);
   cursor: pointer;
   transition: background-color 110ms ease, border-color 110ms ease;
 }
-.tg-btn:hover:not(:disabled) { background: #efe6da; }
-.tg-btn:focus-visible { outline: 2px solid #bc4f2b; outline-offset: 2px; }
-.tg-btn:disabled { opacity: 0.38; cursor: default; }
+.tg-btn:hover:not(:disabled) { border-color: var(--tg-border); filter: brightness(0.98); }
+.tg-btn:focus-visible { outline: 2px solid var(--tg-accent); outline-offset: 2px; }
+.tg-btn:disabled { opacity: 0.4; cursor: default; }
 .tg-hud[data-phase="paused"] .tg-pause,
 .tg-btn.tg-resume {
-  background: #bc4f2b;
+  background: var(--tg-accent);
   border-color: transparent;
-  color: #fffaf4;
+  color: var(--tg-accent-ink);
 }
 .tg-hud[data-phase="paused"] .tg-pause:hover:not(:disabled),
-.tg-btn.tg-resume:hover:not(:disabled) { background: #a74423; }
-.tg-btn.tg-stop { color: #9c3c31; border-color: rgba(181, 69, 58, 0.28); background: rgba(181, 69, 58, 0.06); }
-.tg-btn.tg-stop:hover:not(:disabled) { background: rgba(181, 69, 58, 0.13); }
+.tg-btn.tg-resume:hover:not(:disabled) { background: var(--tg-accent-hover); filter: none; }
+.tg-btn.tg-stop { color: var(--tg-danger); border-color: var(--tg-border); background: var(--tg-danger-soft); }
 .tg-btn.tg-dismiss { margin-left: auto; }
 [hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .tg-progress-fill, .tg-btn { transition: none; }
+}
 `;
 
 function formatSpeed(factor: number): string {
@@ -147,7 +205,7 @@ export function hudStatusText(view: HudView): string {
   const speed = view.speedFactor !== 1 ? ` · ${formatSpeed(view.speedFactor)}` : '';
   switch (view.phase) {
     case 'countdown':
-      return `Click a field… ${Math.max(0, Math.ceil(view.countdownRemainingMs / 1000))}`;
+      return `Starting in ${Math.max(0, Math.ceil(view.countdownRemainingMs / 1000))}…`;
     case 'active':
       return `Typing${label ? ` ${label}` : ''} · ${idx}/${total}${speed}`;
     case 'paused':
@@ -168,7 +226,7 @@ export function hudStatusText(view: HudView): string {
 export function hudDetailText(view: HudView): string {
   switch (view.phase) {
     case 'countdown':
-      return 'Click the field you want to type into.';
+      return 'Field selected. Typing starts when the countdown ends; Alt+Shift+X stops.';
     case 'active':
       return view.keyboardLocked
         ? 'Locked to this field. Keyboard input is blocked while running; Stop ends the session.'
@@ -387,6 +445,8 @@ export class Hud {
     const resumable = view.phase === 'aborted' && view.resumable === true;
 
     this.panel.setAttribute('data-phase', view.phase);
+    if (view.theme) this.panel.setAttribute('data-theme', view.theme);
+    else this.panel.removeAttribute('data-theme');
     this.panel.setAttribute('data-keyboard-lock', view.keyboardLocked ? 'on' : 'off');
     if (view.reasonCode) this.panel.setAttribute('data-reason-code', view.reasonCode);
     else this.panel.removeAttribute('data-reason-code');
@@ -399,6 +459,8 @@ export class Hud {
     if (this.pauseBtn) {
       const label = view.phase === 'paused' ? 'Continue' : 'Pause';
       if (this.pauseBtn.textContent !== label) this.pauseBtn.textContent = label;
+      // Terminal states only offer Dismiss (and Continue when resumable).
+      this.pauseBtn.hidden = terminal;
       this.pauseBtn.disabled = !canPause;
       this.pauseBtn.setAttribute('aria-pressed', view.phase === 'paused' ? 'true' : 'false');
       this.pauseBtn.setAttribute(
@@ -412,6 +474,7 @@ export class Hud {
       this.resumeBtn.textContent = 'Continue';
     }
     if (this.stopBtn) {
+      this.stopBtn.hidden = terminal;
       this.stopBtn.disabled = terminal || view.phase === 'idle';
     }
     if (this.dismissBtn) {

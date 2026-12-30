@@ -3,6 +3,8 @@ import type {
   AbortMessage,
   AbortReasonCode,
   ArmMessage,
+  PickCancelledMessage,
+  PickMessage,
   PingResponse,
   SessionMetrics,
   SessionPhase,
@@ -16,6 +18,8 @@ import { TargetRejection, isElementVisible } from './dom';
 import type { EditResult, FieldState, GuardFailure } from './types';
 import { Hud } from './hud';
 import type { HudView } from './hud';
+import { FieldPicker, PICKER_HOST_ID, checkTarget } from './picker';
+import type { TargetCheck } from './picker';
 import { TimingScheduler, clampSpeedFactor } from './scheduler';
 import { WorkerTimers } from './worker-timer';
 
@@ -167,7 +171,7 @@ export function validateArmMessage(message: ArmMessage): string | null {
   return null;
 }
 
-function sendRuntimeMessage(message: StateMessage): void {
+function sendRuntimeMessage(message: StateMessage | PickCancelledMessage): void {
   try {
     const chromeApi = (globalThis as { chrome?: typeof chrome }).chrome;
     const runtime = chromeApi?.runtime as unknown as { sendMessage?: (msg: unknown) => unknown } | undefined;
@@ -237,6 +241,12 @@ export class ContentController {
   private reasonCode: AbortReasonCode | undefined;
   private metrics: SessionMetrics = emptyMetrics();
   private lockedTarget: HTMLElement | null = null;
+  /** Field selected in the picker; locked only after the countdown verifies it. */
+  private pendingTarget: HTMLElement | null = null;
+  private pendingCountdownMs = 0;
+  private picker: FieldPicker | null = null;
+  /** Resolved side-panel theme sent with the pick request; used by HUD/picker. */
+  private hudTheme: 'light' | 'dark' | undefined;
   private adapter: FieldAdapter | null = null;
   private expected: FieldState | null = null;
   private scheduler: TimingScheduler | null = null;
@@ -330,6 +340,12 @@ export class ContentController {
       case 'TG_ARM':
         sendResponse(this.arm(message as ArmMessage));
         return false;
+      case 'TG_PICK':
+        sendResponse(this.pick(message as PickMessage));
+        return false;
+      case 'TG_CANCEL_PICK':
+        sendResponse(this.cancelPick());
+        return false;
       case 'TG_TOGGLE_PAUSE':
         sendResponse(this.handleTogglePauseMessage());
         return false;
@@ -359,7 +375,7 @@ export class ContentController {
   /* ---------------------------------------------------------------------- */
 
   arm(message: ArmMessage): { ok: boolean; phase: AnyPhase; sessionId?: string; error?: string } {
-    if (isRunningPhase(this.phase)) {
+    if (isRunningPhase(this.phase) || this.phase === 'picking') {
       // Never allow concurrent sessions; restate the current state.
       this.emitStateNow();
       return { ok: false, phase: this.phase, error: 'busy' };
@@ -370,16 +386,135 @@ export class ContentController {
     }
 
     this.teardownSession();
+    this.adoptPlan(message.plan, message.sessionId);
+    this.hudTheme = undefined;
+    // Legacy arm flow: the target is captured from document.activeElement
+    // when the countdown ends.
+    this.beginCountdown(null, message.countdownMs);
+    return { ok: true, phase: 'countdown', sessionId: this.sessionId };
+  }
 
-    this.sessionId = message.sessionId;
-    this.plan = message.plan;
-    this.ops = message.plan.ops;
-    this.planOpCount = message.plan.ops.length;
+  /**
+   * Enter the in-page picker. Nothing is focused, locked, or edited until the
+   * user clicks a valid field; the countdown starts only after that pick.
+   */
+  pick(message: PickMessage): { ok: boolean; phase: AnyPhase; sessionId?: string; error?: string } {
+    if (isRunningPhase(this.phase) || this.phase === 'picking') {
+      this.emitStateNow();
+      return { ok: false, phase: this.phase, error: 'busy' };
+    }
+    const invalid = validateArmMessage({
+      type: 'TG_ARM',
+      plan: message.plan,
+      countdownMs: message.countdownMs,
+      sessionId: message.sessionId,
+    });
+    if (invalid) {
+      return { ok: false, phase: this.phase, error: invalid };
+    }
+
+    this.teardownSession();
+    this.adoptPlan(message.plan, message.sessionId);
+    this.hudTheme =
+      message.theme === 'light' || message.theme === 'dark' ? message.theme : undefined;
+    this.pendingCountdownMs = message.countdownMs;
+    this.phase = 'picking';
+    const picker = new FieldPicker({
+      inspect: (target) => checkTarget(target, this.plan as Plan),
+      onSelect: (target) => this.onPicked(target),
+      onCancel: () => {
+        this.cancelPick();
+      },
+      ...(this.hudTheme ? { theme: this.hudTheme } : {}),
+    });
+    this.picker = picker;
+    picker.start();
+    this.emitStateNow();
+    return { ok: true, phase: 'picking', sessionId: this.sessionId };
+  }
+
+  /** Cancels the picker (side-panel Cancel or Esc) and returns to idle. */
+  cancelPick(): { ok: boolean; phase: AnyPhase; sessionId?: string } {
+    if (this.phase !== 'picking') return { ok: false, phase: this.phase };
+    const sessionId = this.sessionId;
+    this.teardownSession();
+    this.phase = 'idle';
+    this.sessionId = '';
+    sendRuntimeMessage({ type: 'TG_PICK_CANCELLED', sessionId });
+    return { ok: true, phase: 'idle', sessionId };
+  }
+
+  isPickerActive(): boolean {
+    return this.picker !== null && this.picker.isActive;
+  }
+
+  private adoptPlan(plan: Plan, sessionId: string): void {
+    this.sessionId = sessionId;
+    this.plan = plan;
+    this.ops = plan.ops;
+    this.planOpCount = plan.ops.length;
     this.currentOpIndex = 0;
+  }
+
+  /**
+   * Called by the picker once a valid field was clicked. Verifies the field is
+   * still eligible, focused, and has a usable caret before starting the
+   * countdown; on failure nothing starts and the picker explains why.
+   */
+  private onPicked(target: HTMLElement): TargetCheck {
+    const plan = this.plan;
+    if (this.phase !== 'picking' || !plan) {
+      return { ok: false, reasonCode: 'error', message: 'The field picker is no longer active.' };
+    }
+    if (!target.isConnected) {
+      return { ok: false, reasonCode: 'target-gone', message: 'The selected field was removed from the page.' };
+    }
+    const check = checkTarget(target, plan);
+    if (!check.ok) return check;
+    if (document.activeElement !== target) {
+      try {
+        target.focus({ preventScroll: true });
+      } catch {
+        /* fall through to the focus check */
+      }
+    }
+    if (document.activeElement !== target) {
+      return {
+        ok: false,
+        reasonCode: 'unsupported-target',
+        message: 'This field could not be focused. Click inside it and try again.',
+      };
+    }
+    try {
+      const adapter = createFieldAdapter(target);
+      // Clicking may have left a selection or an unreadable caret; verify now
+      // so the picker can explain it before any countdown starts.
+      adapter.capture();
+      adapter.preflight(plan);
+    } catch (error) {
+      if (error instanceof TargetRejection) {
+        return { ok: false, reasonCode: error.reasonCode, message: error.message };
+      }
+      return { ok: false, reasonCode: 'error', message: 'Could not inspect this field. Try another text box.' };
+    }
+    this.picker = null;
+    this.beginCountdown(target, this.pendingCountdownMs);
+    return { ok: true };
+  }
+
+  private stopPicker(): void {
+    const picker = this.picker;
+    this.picker = null;
+    if (picker) picker.stop();
+  }
+
+  private beginCountdown(pendingTarget: HTMLElement | null, countdownMs: number): void {
+    this.pendingTarget = pendingTarget;
+    this.pendingCountdownMs = countdownMs;
     this.phase = 'countdown';
     this.speedFactor = 1;
-    this.countdownRemainingMs = message.countdownMs;
-    this.countdownEndsAt = this.now() + message.countdownMs;
+    this.countdownRemainingMs = countdownMs;
+    this.countdownEndsAt = this.now() + countdownMs;
     this.targetLabel = undefined;
     this.message = undefined;
     this.reasonCode = undefined;
@@ -395,7 +530,6 @@ export class ContentController {
     this.startCountdown();
     this.updateHud();
     this.emitStateNow();
-    return { ok: true, phase: 'countdown', sessionId: this.sessionId };
   }
 
   private startCountdown(): void {
@@ -420,8 +554,20 @@ export class ContentController {
   private finishCountdown(gen: number): void {
     if (gen !== this.generation || this.phase !== 'countdown') return;
     this.countdownRemainingMs = undefined;
-    const anchor = document.activeElement as HTMLElement | null;
+    const picked = this.pendingTarget;
+    const anchor = picked ?? (document.activeElement as HTMLElement | null);
     try {
+      if (picked) {
+        if (!picked.isConnected) {
+          throw new TargetRejection('target-gone', 'The selected field was removed from the page.');
+        }
+        if (document.activeElement !== picked) {
+          throw new TargetRejection(
+            'focus-change',
+            'Focus moved away from the selected field during the countdown. Nothing was typed.',
+          );
+        }
+      }
       if (!anchor || anchor === document.body || anchor === document.documentElement) {
         throw new TargetRejection(
           'unsupported-target',
@@ -438,6 +584,8 @@ export class ContentController {
       const initial = adapter.capture();
       adapter.preflight(this.plan as Plan);
       // Lock established only after every validation passed.
+      this.pendingTarget = null;
+      this.pendingCountdownMs = 0;
       this.lockedTarget = anchor;
       this.adapter = adapter;
       this.expected = initial;
@@ -730,6 +878,10 @@ export class ContentController {
   }
 
   private handleAbortMessage(message: AbortMessage): { ok: boolean; phase: AnyPhase } {
+    if (this.phase === 'picking') {
+      this.cancelPick();
+      return { ok: true, phase: this.phase };
+    }
     if (isRunningPhase(this.phase)) {
       const mapped = mapAbortMessage(message);
       this.abortSession(mapped.reasonCode, mapped.message);
@@ -857,9 +1009,12 @@ export class ContentController {
     const scheduler = this.scheduler;
     this.scheduler = null;
     if (scheduler) scheduler.abort();
+    this.stopPicker();
     this.pauseActiveTiming();
     this.cleanupSafetyListeners();
     this.applying = false;
+    this.pendingTarget = null;
+    this.pendingCountdownMs = 0;
 
     // Retain the exact target + expected state only for guard-originated
     // aborts; everything else (stop, external, navigation, completion, error)
@@ -911,6 +1066,7 @@ export class ContentController {
     const scheduler = this.scheduler;
     this.scheduler = null;
     if (scheduler) scheduler.abort();
+    this.stopPicker();
     this.cleanupSafetyListeners();
     this.hud.hide();
 
@@ -922,7 +1078,10 @@ export class ContentController {
     this.countdownEndsAt = 0;
     this.pausedBeforeLock = false;
     this.resumeSnapshot = null;
+    this.hudTheme = undefined;
     this.targetLabel = undefined;
+    this.pendingTarget = null;
+    this.pendingCountdownMs = 0;
     this.lockedTarget = null;
     this.adapter = null;
     this.expected = null;
@@ -1043,6 +1202,7 @@ export class ContentController {
       reasonCode: this.reasonCode,
       resumable: this.phase === 'aborted' && this.resumeSnapshot !== null,
       keyboardLocked: isRunningPhase(this.phase) && this.isKeyboardLockEnabled(),
+      theme: this.hudTheme,
     };
   }
 

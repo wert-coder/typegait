@@ -1,6 +1,14 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-export type Phase = 'idle' | 'countdown' | 'active' | 'paused' | 'completed' | 'aborted' | 'error';
+export type Phase =
+  | 'idle'
+  | 'picking'
+  | 'countdown'
+  | 'active'
+  | 'paused'
+  | 'completed'
+  | 'aborted'
+  | 'error';
 export type KnownPhase = Phase | 'unknown';
 
 export function delay(ms: number): Promise<void> {
@@ -61,8 +69,8 @@ function safeStringify(value: unknown): string {
 // ---------------------------------------------------------------------------
 
 /**
- * Maps human-readable or class/attribute status hints to a session phase.
- * Wording of the status pill is not frozen by the contract, so match broadly.
+ * Maps human-readable or attribute status hints to a session phase. Wording
+ * of the status pill is not frozen by the contract, so match broadly.
  */
 export function classifyPhase(hint: string): KnownPhase {
   const text = hint.replace(/[_-]+/g, ' ').trim();
@@ -71,6 +79,7 @@ export function classifyPhase(hint: string): KnownPhase {
     return 'aborted';
   }
   if (/\b(error|errored|fail(ed|ure)?)\b/i.test(text)) return 'error';
+  if (/\bpick(ing)?\b/i.test(text)) return 'picking';
   if (/\bpaus(ed|e|ing)\b/i.test(text)) return 'paused';
   if (/\b(countdown|counting|arming|armed|starting|prepar\w*)\b/i.test(text)) return 'countdown';
   if (/\b(active|typing|running|in progress)\b/i.test(text)) return 'active';
@@ -180,7 +189,7 @@ export async function waitForPhase(
   });
 }
 
-/** Waits until the side panel shows no recognized phase (e.g. while transitioning). */
+/** Waits until the side panel shows no error banner. */
 export async function expectNoErrorBanner(page: Page): Promise<void> {
   const snapshot = await readPhaseSnapshot(page);
   expect(snapshot.errorText, 'unexpected side panel error banner').toBe('');
@@ -191,10 +200,17 @@ export async function expectNoErrorBanner(page: Page): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
- * Sets a text/number/range control and dispatches input+change events. Uses
- * `fill()` when supported and falls back to the native value setter for range
- * inputs or other controls that reject `fill()`.
+ * Clicks a control through the page DOM without activating its tab, so the
+ * fixture tab can stay frontmost while the side panel transitions.
  */
+export async function clickInPanel(page: Page, testId: string): Promise<void> {
+  const control = byTestId(page, testId);
+  await control.waitFor({ state: 'attached', timeout: 10_000 });
+  await control.evaluate((element) => {
+    (element as HTMLElement).click();
+  });
+}
+
 /** Opens any closed <details> ancestors so a tucked-away control becomes visible. */
 export async function openAncestors(locator: Locator): Promise<void> {
   await locator
@@ -211,6 +227,11 @@ export async function openAncestors(locator: Locator): Promise<void> {
     .catch(() => undefined);
 }
 
+/**
+ * Sets a text/number/range control and dispatches input+change events. Uses
+ * `fill()` when supported and falls back to the native value setter for range
+ * inputs or other controls that reject `fill()`.
+ */
 export async function setField(page: Page, testId: string, value: string | number): Promise<void> {
   const locator = byTestId(page, testId);
   await openAncestors(locator);
@@ -236,44 +257,43 @@ export async function setField(page: Page, testId: string, value: string | numbe
   }
 }
 
-/** Selects a profile by option value (or by case-insensitive label). */
-export async function selectProfile(page: Page, profile: string): Promise<void> {
-  const select = byTestId(page, 'profile-select');
-  await select.waitFor({ state: 'visible', timeout: 10_000 });
-  const current = await select.inputValue();
-  if (current.toLowerCase() === profile.toLowerCase()) return;
-  const options = await select
-    .locator('option')
-    .evaluateAll((nodes) =>
-      nodes.map((node) => ({
-        value: (node as HTMLOptionElement).value,
-        label: (node.textContent ?? '').trim(),
-      })),
-    );
-  const wanted = profile.toLowerCase();
-  const match =
-    options.find((option) => option.value.toLowerCase() === wanted) ??
-    options.find((option) => option.label.toLowerCase().includes(wanted));
-  if (!match) {
-    throw new Error(
-      `No profile option matching "${profile}" (options: ${options
-        .map((option) => `${option.value}=${option.label}`)
-        .join(', ')})`,
-    );
-  }
-  await select.selectOption(match.value);
+/** Checks or unchecks a checkbox through the DOM without activating its tab. */
+export async function setCheckbox(page: Page, testId: string, checked: boolean): Promise<void> {
+  const locator = byTestId(page, testId);
+  await locator.waitFor({ state: 'attached', timeout: 10_000 });
+  await locator.evaluate((element, wanted) => {
+    const input = element as HTMLInputElement;
+    if (input.checked !== wanted) input.click();
+  }, checked);
 }
+
+// Mirrors src/sidepanel/lib/pace.ts (log slider over WPM_MIN..WPM_MAX).
+const WPM_MIN = 10;
+const WPM_MAX = 10_000;
+const SLIDER_STEPS = 1000;
+
+export function wpmToSliderPosition(wpm: number): number {
+  const safe = Math.min(WPM_MAX, Math.max(WPM_MIN, wpm));
+  return Math.round((Math.log(safe / WPM_MIN) / Math.log(WPM_MAX / WPM_MIN)) * SLIDER_STEPS);
+}
+
+export type PanelMode = 'natural' | 'fast' | 'instant';
+export type PanelTypos = 'off' | 'few' | 'lots';
 
 export interface PanelConfig {
   text: string;
-  seed?: number;
-  /** Profile id/value or label fragment; default leaves the UI default. */
-  profile?: string;
+  /** Main-screen pace mode (default leaves the current draft's mode). */
+  mode?: PanelMode;
+  /** Custom slider speed in WPM. Overrides `mode` with a custom pace. */
   wpm?: number;
+  /** Main-screen typos preset. */
+  typos?: PanelTypos;
   countdownSec?: number;
   mistakeRate?: number;
   rewriteRate?: number;
   pauseScale?: number;
+  lockKeyboard?: boolean;
+  theme?: 'system' | 'light' | 'dark';
 }
 
 export function countWords(text: string): number {
@@ -287,8 +307,8 @@ function escapeRegExp(value: string): string {
 
 /**
  * Polls `plan-summary` until it reflects the expected character and word
- * counts (and no error banner is visible). This also waits out any debounce
- * before the plan is ready to start.
+ * counts, the pick button is enabled and no error banner is visible. This
+ * also waits out the plan debounce before the plan is ready to pick.
  */
 export async function waitForPlan(page: Page, text: string, timeoutMs = 10_000): Promise<void> {
   const chars = text.length;
@@ -303,7 +323,7 @@ export async function waitForPlan(page: Page, text: string, timeoutMs = 10_000):
   );
   try {
     await pollUntil(
-      `plan-summary to show ${chars} chars and ${words} words`,
+      `plan-summary to show ${chars} chars and ${words} words with an enabled pick button`,
       async () => {
         const summary = (await byTestId(page, 'plan-summary').innerText().catch(() => ''))
           .replace(/\s+/g, ' ')
@@ -311,15 +331,15 @@ export async function waitForPlan(page: Page, text: string, timeoutMs = 10_000):
         const snapshot = await readPhaseSnapshot(page).catch(
           () => ({ errorText: '', text: '', hints: [], phase: 'unknown' }) as PhaseSnapshot,
         );
-        const start = byTestId(page, 'start-button');
-        const startEnabled = (await start.isEnabled().catch(() => false)) === true;
-        return { summary, errorText: snapshot.errorText, startEnabled };
+        const pickButton = byTestId(page, 'pick-button');
+        const pickEnabled = (await pickButton.isEnabled().catch(() => false)) === true;
+        return { summary, errorText: snapshot.errorText, pickEnabled };
       },
       (state) =>
         charRe.test(state.summary) &&
         wordRe.test(state.summary) &&
         state.errorText === '' &&
-        state.startEnabled,
+        state.pickEnabled,
       { timeoutMs, intervalMs: 80 },
     );
   } catch (error) {
@@ -334,40 +354,138 @@ export async function waitForPlan(page: Page, text: string, timeoutMs = 10_000):
   }
 }
 
-/** Fills the side panel with a deterministic test configuration and waits for the plan. */
-export async function configurePanel(page: Page, config: PanelConfig): Promise<void> {
-  await setField(page, 'text-input', config.text);
-  if (config.seed !== undefined) await setField(page, 'seed-input', config.seed);
-  if (config.profile !== undefined) await selectProfile(page, config.profile);
-  if (config.wpm !== undefined) await setField(page, 'wpm-input', config.wpm);
-  if (config.countdownSec !== undefined) await setField(page, 'countdown-input', config.countdownSec);
+/** Opens Settings from the main screen. */
+export async function openSettings(page: Page): Promise<void> {
+  await clickInPanel(page, 'settings-button');
+  await byTestId(page, 'view-settings').waitFor({ state: 'visible', timeout: 10_000 });
+}
+
+/** Closes Settings and returns to the main screen. */
+export async function closeSettings(page: Page): Promise<void> {
+  await clickInPanel(page, 'settings-back-button');
+  await byTestId(page, 'view-main').waitFor({ state: 'visible', timeout: 10_000 });
+}
+
+/** Leaves the completed view via Done and returns to the main screen. */
+export async function dismissCompleted(page: Page): Promise<void> {
+  await clickInPanel(page, 'done-button');
+  await byTestId(page, 'view-main').waitFor({ state: 'visible', timeout: 10_000 });
+}
+
+/** Leaves the stopped/error view via Back and returns to the main screen. */
+export async function dismissStopped(page: Page): Promise<void> {
+  await clickInPanel(page, 'back-button');
+  await byTestId(page, 'view-main').waitFor({ state: 'visible', timeout: 10_000 });
+}
+
+/** Opens Settings, applies any screen-only options, and returns to the main screen. */
+async function applySettingsOptions(page: Page, config: PanelConfig): Promise<void> {
+  const needsSettings =
+    config.theme !== undefined ||
+    config.countdownSec !== undefined ||
+    config.lockKeyboard !== undefined ||
+    config.mistakeRate !== undefined ||
+    config.rewriteRate !== undefined ||
+    config.pauseScale !== undefined;
+  if (!needsSettings) return;
+
+  await openSettings(page);
+  if (config.theme !== undefined) await clickInPanel(page, `theme-${config.theme}`);
+  if (config.countdownSec !== undefined) {
+    await setField(page, 'countdown-input', config.countdownSec);
+  }
+  if (config.lockKeyboard !== undefined) {
+    await setCheckbox(page, 'lock-keyboard-input', config.lockKeyboard);
+  }
   if (config.mistakeRate !== undefined) {
     await setField(page, 'mistake-rate-input', config.mistakeRate);
   }
   if (config.rewriteRate !== undefined) {
     await setField(page, 'rewrite-rate-input', config.rewriteRate);
   }
-  if (config.pauseScale !== undefined) await setField(page, 'pause-scale-input', config.pauseScale);
+  if (config.pauseScale !== undefined) {
+    await setField(page, 'pause-scale-input', config.pauseScale);
+  }
+  await closeSettings(page);
+}
+
+/** Fills the side panel with a deterministic test configuration and waits for the plan. */
+export async function configurePanel(page: Page, config: PanelConfig): Promise<void> {
+  await applySettingsOptions(page, config);
+  await setField(page, 'text-input', config.text);
+  if (config.wpm !== undefined) {
+    // Leave Instant (if active) so the speed slider is visible, then set it.
+    await clickInPanel(page, 'mode-natural');
+    await setField(page, 'wpm-slider', wpmToSliderPosition(config.wpm));
+  } else if (config.mode !== undefined) {
+    await clickInPanel(page, `mode-${config.mode}`);
+  }
+  if (config.typos !== undefined) await clickInPanel(page, `typos-${config.typos}`);
   await waitForPlan(page, config.text);
-  await expect(byTestId(page, 'start-button')).toBeEnabled();
+  await expect(byTestId(page, 'pick-button')).toBeEnabled();
   await expectNoErrorBanner(page);
 }
 
 /**
- * Clicks Start in the side panel, immediately brings the fixture tab to the
- * front, and clicks/focuses the intended target before the countdown ends.
+ * Clicks "Pick field & type" in the side panel, brings the fixture tab to the
+ * front, and waits for the in-page field picker overlay to appear.
+ */
+export async function openPicker(sidepanel: Page, fixture: Page): Promise<void> {
+  await clickInPanel(sidepanel, 'pick-button');
+  await fixture.bringToFront();
+  await fixture
+    .locator('#typegait-picker-host')
+    .waitFor({ state: 'attached', timeout: 10_000 });
+  await byTestId(sidepanel, 'view-picking').waitFor({ state: 'visible', timeout: 5_000 });
+}
+
+/**
+ * Starts a session through the Phase 2 picker: opens the picker, then clicks
+ * the chosen field in the fixture. The countdown starts only after the pick.
  */
 export async function startSession(
   sidepanel: Page,
   fixture: Page,
   targetSelector: string,
-  countdownMs = 1_000,
 ): Promise<void> {
-  await byTestId(sidepanel, 'start-button').click();
-  await fixture.bringToFront();
-  const target = fixture.locator(targetSelector);
-  // Wait only briefly for the tab switch; the countdown is ticking.
-  await target.click({ timeout: Math.max(300, countdownMs - 150) });
+  await openPicker(sidepanel, fixture);
+  await fixture.locator(targetSelector).click();
+  await fixture
+    .locator('#typegait-picker-host')
+    .waitFor({ state: 'detached', timeout: 5_000 });
+}
+
+/** Locates a control inside the in-page field picker's open Shadow DOM overlay. */
+export function pickerControl(
+  fixture: Page,
+  testId: 'field-picker' | 'picker-banner' | 'picker-reason' | 'picker-highlight',
+): Locator {
+  return fixture.locator('#typegait-picker-host').locator(`[data-testid="${testId}"]`);
+}
+
+/** Waits until the picker root reports the given data-state. */
+export async function waitForPickerState(
+  fixture: Page,
+  state: 'ready' | 'valid' | 'invalid',
+): Promise<void> {
+  await expect(pickerControl(fixture, 'field-picker')).toHaveAttribute('data-state', state);
+}
+
+/** Asserts the picker's invalid-field reason is visible and matches. */
+export async function expectPickerReason(fixture: Page, pattern: RegExp): Promise<void> {
+  const reason = pickerControl(fixture, 'picker-reason');
+  await expect(reason).toBeVisible();
+  await expect(reason).toContainText(pattern);
+}
+
+/** Asserts the picker banner text matches. */
+export async function expectPickerBanner(fixture: Page, pattern: RegExp): Promise<void> {
+  await expect(pickerControl(fixture, 'picker-banner')).toContainText(pattern);
+}
+
+/** Asserts the picker overlay is no longer mounted in the fixture page. */
+export async function expectPickerGone(fixture: Page): Promise<void> {
+  await expect(fixture.locator('#typegait-picker-host')).toHaveCount(0);
 }
 
 /** Reads a target field's current value (input/textarea value or textContent). */
@@ -398,7 +516,7 @@ export async function waitForPartialTyping(
 /** Locates a control inside the content script's open Shadow DOM HUD. */
 export function hudControl(
   fixture: Page,
-  testId: 'hud-stop' | 'hud-pause' | 'hud-resume' | 'hud-status' | 'hud-detail',
+  testId: 'hud-stop' | 'hud-pause' | 'hud-resume' | 'hud-status' | 'hud-detail' | 'hud-dismiss',
 ): Locator {
   return fixture.locator('#typegait-hud-host').locator(`[data-testid="${testId}"]`);
 }

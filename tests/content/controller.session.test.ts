@@ -155,7 +155,7 @@ describe('countdown, capture and completion', () => {
     });
     expect(state.targetLabel).toBeUndefined();
     expect(hudRootExists()).toBe(true);
-    expect(hudStatus()).toBe('Click a field… 1');
+    expect(hudStatus()).toBe('Starting in 1…');
     expect(send(controller, { type: 'TG_PING' }).response).toEqual({ ok: true, ready: true, phase: 'countdown' });
 
     // Halfway through the countdown: still counting, no edits yet.
@@ -237,8 +237,8 @@ describe('countdown, capture and completion', () => {
     expect(state.elapsedMs).toBe(720);
     expect(hudStatus()).toBe('Done · input[type=text] · 5/5');
     expect((hudEl('hud-dismiss') as HTMLButtonElement).hidden).toBe(false);
-    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(true);
-    expect((hudEl('hud-stop') as HTMLButtonElement).disabled).toBe(true);
+    expect((hudEl('hud-pause') as HTMLButtonElement).hidden).toBe(true);
+    expect((hudEl('hud-stop') as HTMLButtonElement).hidden).toBe(true);
     expect(send(controller, { type: 'TG_PING' }).response).toEqual({ ok: true, ready: true, phase: 'completed' });
 
     // Everything is quiet after completion.
@@ -259,13 +259,13 @@ describe('countdown, capture and completion', () => {
   it('shows countdown seconds decreasing in the HUD for a longer countdown', async () => {
     addInput({ focus: true });
     arm([typeOp('a', 50)], { countdownMs: 3000 });
-    expect(hudStatus()).toBe('Click a field… 3');
+    expect(hudStatus()).toBe('Starting in 3…');
     await vi.advanceTimersByTimeAsync(800);
-    expect(hudStatus()).toBe('Click a field… 3');
+    expect(hudStatus()).toBe('Starting in 3…');
     await vi.advanceTimersByTimeAsync(300); // t=1100, remaining 1900
-    expect(hudStatus()).toBe('Click a field… 2');
+    expect(hudStatus()).toBe('Starting in 2…');
     await vi.advanceTimersByTimeAsync(1000); // t=2100, remaining 900
-    expect(hudStatus()).toBe('Click a field… 1');
+    expect(hudStatus()).toBe('Starting in 1…');
     expect(controller.getPhase()).toBe('countdown');
     await vi.advanceTimersByTimeAsync(900);
     expect(controller.getPhase()).toBe('active');
@@ -290,7 +290,7 @@ describe('countdown, capture and completion', () => {
     arm([typeOp('a', 50)], { countdownMs: 0 });
     expect(controller.getPhase()).toBe('countdown');
     expect(lastState(mock)!.countdownRemainingMs).toBe(0);
-    expect(hudStatus()).toBe('Click a field… 0');
+    expect(hudStatus()).toBe('Starting in 0…');
     await vi.advanceTimersByTimeAsync(0);
     expect(controller.getPhase()).toBe('active');
     expect(lastState(mock)!.phase).toBe('active');
@@ -464,7 +464,7 @@ describe('TG_ARM concurrency and fresh sessions', () => {
     expect(state.targetLabel).toBeUndefined();
     expect(state.message).toBeUndefined();
     expect(state.reasonCode).toBeUndefined();
-    expect(hudStatus()).toBe('Click a field… 2');
+    expect(hudStatus()).toBe('Starting in 2…');
     // Old session's plan must not continue; aborting "one" did not type into the input.
     expect(input.value).toBe('');
 
@@ -641,7 +641,7 @@ describe('pause and resume', () => {
     expect(afterTerminal.response).toEqual({ ok: false, phase: 'completed', ignored: true });
     expect(controller.getPhase()).toBe('completed');
     expect(lastState(mock)!.phase).toBe('completed');
-    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(true);
+    expect((hudEl('hud-pause') as HTMLButtonElement).hidden).toBe(true);
   });
 
   it('pauses and continues while active, then ignores pause after terminal phases', async () => {
@@ -659,7 +659,7 @@ describe('pause and resume', () => {
 
     const afterTerminal = send(controller, { type: 'TG_TOGGLE_PAUSE' });
     expect(afterTerminal.response).toEqual({ ok: false, phase: 'completed', ignored: true });
-    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(true);
+    expect((hudEl('hud-pause') as HTMLButtonElement).hidden).toBe(true);
   });
 
   it('re-verifies lock and caret on resume and aborts if the caret moved while paused', async () => {
@@ -1051,7 +1051,7 @@ describe('HUD dismiss', () => {
     addInput({ focus: true });
     arm([typeOp('b', 50)], { countdownMs: 500, sessionId: 'again' });
     expect(hudRootExists()).toBe(true);
-    expect(hudStatus()).toBe('Click a field… 1');
+    expect(hudStatus()).toBe('Starting in 1…');
   });
 
   it('dismiss button on the HUD removes the HUD once terminal', async () => {

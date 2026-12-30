@@ -3,6 +3,7 @@ import { launchHarness, stopFixtureServer, type Harness } from './helpers';
 import {
   byTestId,
   configurePanel,
+  dismissCompleted,
   expectNoErrorBanner,
   hudControl,
   readFieldValue,
@@ -55,8 +56,6 @@ test.describe('end-to-end typing', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: BASIC_TEXT,
-      seed: 7,
-      profile: 'average',
       wpm: 140,
       countdownSec: 1,
       mistakeRate: 0,
@@ -68,6 +67,10 @@ test.describe('end-to-end typing', () => {
     await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 25_000 });
     expect(await readFieldValue(h.fixture, '#target-input')).toBe(BASIC_TEXT);
     expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
+    await expect(byTestId(h.sidepanel, 'view-completed')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(
+      /Typed 47 characters/,
+    );
     await expectNoErrorBanner(h.sidepanel);
   });
 
@@ -75,13 +78,13 @@ test.describe('end-to-end typing', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: MISTAKE_TEXT,
-      seed: 42,
-      profile: 'average',
       wpm: 150,
       countdownSec: 1,
       mistakeRate: 8,
       rewriteRate: 14,
     });
+    // Detailed rates that match no preset are labelled as custom on the main screen.
+    await expect(byTestId(h.sidepanel, 'typos-custom')).toBeVisible();
 
     await startSession(h.sidepanel, h.fixture, '#target-input');
 
@@ -95,8 +98,6 @@ test.describe('end-to-end typing', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: TEXTAREA_TEXT,
-      seed: 13,
-      profile: 'average',
       wpm: 150,
       countdownSec: 1,
       mistakeRate: 0,
@@ -117,8 +118,6 @@ test.describe('end-to-end typing', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: CE_TEXT,
-      seed: 21,
-      profile: 'average',
       wpm: 140,
       countdownSec: 1,
       mistakeRate: 0,
@@ -139,8 +138,6 @@ test.describe('end-to-end typing', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: PAUSE_TEXT,
-      seed: 11,
-      profile: 'average',
       wpm: 80,
       countdownSec: 1,
       mistakeRate: 0,
@@ -172,22 +169,19 @@ test.describe('end-to-end typing', () => {
     expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
     await expectNoErrorBanner(h.sidepanel);
   });
-  test('types exactly at Warp speed (1,000 WPM) and a custom 2,000 WPM', async () => {
+
+  test('types exactly at a 1,000 WPM slider speed and a custom 2,000 WPM', async () => {
     test.setTimeout(90_000);
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: WARP_TEXT,
-      seed: 5,
-      profile: 'warp',
       wpm: 1000,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
-    await expect(byTestId(h.sidepanel, 'wpm-input')).toHaveValue('1000');
-    expect(
-      (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' '),
-    ).toMatch(/1,?000\s*WPM/i);
+    await expect(byTestId(h.sidepanel, 'speed-value')).toHaveText('1,000 WPM');
+    await expect(byTestId(h.sidepanel, 'pace-readout')).toHaveText('1,000 WPM');
 
     const startedAt = Date.now();
     await startSession(h.sidepanel, h.fixture, '#target-input');
@@ -199,20 +193,17 @@ test.describe('end-to-end typing', () => {
     await expectNoErrorBanner(h.sidepanel);
 
     // Re-arm into a cleared field above the preset at a custom 2,000 WPM target.
+    await dismissCompleted(h.sidepanel);
     await h.fixture.fill('#target-input', '');
     await configurePanel(h.sidepanel, {
       text: WARP_TEXT,
-      seed: 5,
-      profile: 'custom',
       wpm: 2000,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
-    await expect(byTestId(h.sidepanel, 'wpm-input')).toHaveValue('2000');
-    await expect
-      .poll(async () => (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' '))
-      .toMatch(/2,?000\s*WPM/i);
+    await expect(byTestId(h.sidepanel, 'speed-value')).toHaveText('2,000 WPM');
+    await expect(byTestId(h.sidepanel, 'pace-readout')).toHaveText('2,000 WPM');
 
     await startSession(h.sidepanel, h.fixture, '#target-input');
     await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 20_000 });
@@ -225,8 +216,6 @@ test.describe('end-to-end typing', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: PANEL_PAUSE_TEXT,
-      seed: 15,
-      profile: 'average',
       wpm: 80,
       countdownSec: 1,
       mistakeRate: 0,
@@ -243,7 +232,8 @@ test.describe('end-to-end typing', () => {
 
     await waitForPhase(h.sidepanel, 'paused', { timeoutMs: 8_000 });
     await expect(panelPause).toHaveText('Continue');
-    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/click Continue/i);
+    await expect(byTestId(h.sidepanel, 'status-pill')).toHaveText('Paused');
+    await expect(byTestId(h.sidepanel, 'time-left')).toContainText(/left$/);
     await expect(hudControl(h.fixture, 'hud-pause')).toHaveText('Continue');
 
     const frozen = await readFieldValue(h.fixture, '#target-input');
@@ -269,17 +259,16 @@ test.describe('end-to-end typing', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: COUNTDOWN_PAUSE_TEXT,
-      seed: 19,
-      profile: 'average',
       wpm: 160,
       countdownSec: 3,
       mistakeRate: 0,
       rewriteRate: 0,
     });
 
-    await startSession(h.sidepanel, h.fixture, '#target-input', 3_000);
+    await startSession(h.sidepanel, h.fixture, '#target-input');
     await waitForPhase(h.sidepanel, 'countdown', { timeoutMs: 3_000 });
     expect(await h.fixture.evaluate(() => document.activeElement?.id ?? '')).toBe('target-input');
+    await expect(byTestId(h.sidepanel, 'time-left')).toContainText(/^Starting in \d+\.\ds$/);
 
     const panelPause = byTestId(h.sidepanel, 'pause-button');
     await expect(panelPause).toHaveText('Pause');
@@ -287,21 +276,22 @@ test.describe('end-to-end typing', () => {
 
     await waitForPhase(h.sidepanel, 'paused', { timeoutMs: 5_000 });
     await expect(panelPause).toHaveText('Continue');
-    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/Paused before start/i);
-    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/Continue/i);
+    await expect(byTestId(h.sidepanel, 'status-pill')).toHaveText('Paused');
     await expect(hudControl(h.fixture, 'hud-status')).toContainText(/Paused before start/i);
     await expect(hudControl(h.fixture, 'hud-pause')).toHaveText('Continue');
 
-    const chip = byTestId(h.sidepanel, 'countdown-remaining');
-    await expect(chip).toBeVisible();
-    const frozenCountdown = (await chip.innerText()).trim();
+    // The frozen countdown remainder is shown as the running view's time left.
+    const timeLeft = byTestId(h.sidepanel, 'time-left');
+    await expect(timeLeft).toBeVisible();
+    const frozenCountdown = (await timeLeft.innerText()).trim();
+    expect(frozenCountdown).toMatch(/^\d+\.\ds left$/);
     expect(await readFieldValue(h.fixture, '#target-input')).toBe('');
 
     // Nothing may type while paused, and the frozen countdown must not tick.
     await h.fixture.waitForTimeout(1_200);
     expect(await readFieldValue(h.fixture, '#target-input')).toBe('');
     expect((await readPhaseSnapshot(h.sidepanel)).phase).toBe('paused');
-    expect((await chip.innerText()).trim()).toBe(frozenCountdown);
+    expect((await timeLeft.innerText()).trim()).toBe(frozenCountdown);
     expect(await h.fixture.evaluate(() => document.activeElement?.id ?? '')).toBe('target-input');
 
     // Continue restarts the frozen countdown, then captures and types exactly.

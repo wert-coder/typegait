@@ -499,6 +499,20 @@ describe('background: multi-session persistence', () => {
     expect(mock.store.get(SESSION_STORAGE_KEY) as string).not.toContain('secret');
   });
 
+  it('tracks the picking phase as a live session so navigation can abort it', async () => {
+    await loadBackground();
+    await startSession(7, 2, 's-pick', 'picking');
+    expect(storedRecords()).toEqual([{ tabId: 7, windowId: 2, sessionId: 's-pick' }]);
+
+    // Navigating the owning tab broadcasts an external abort for the picker.
+    mock.events.onUpdated.emit(7, { status: 'loading' }, { id: 7, windowId: 2, url: 'https://example.test/next' });
+    await settle();
+    expect(mock.store.has(SESSION_STORAGE_KEY)).toBe(false);
+    expect(abortBroadcasts()).toEqual([
+      expect.objectContaining({ type: 'TG_EXTERNAL_ABORT', tabId: 7, sessionId: 's-pick' }),
+    ]);
+  });
+
   it('clears only the matching session on terminal phases and removes storage when empty', async () => {
     await loadBackground();
     await startSession(7, 2, 's1', 'active');

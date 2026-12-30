@@ -3,7 +3,9 @@ import type { Plan } from '../../core/types';
 import type {
   AbortMessage,
   AbortReasonCode,
-  ArmMessage,
+  CancelPickMessage,
+  DismissHudMessage,
+  PickMessage,
   ResumeMessage,
   SessionPhase,
   SessionState,
@@ -14,6 +16,7 @@ import {
   ensureContentScript,
   getHttpTab,
   hasChromeTabs,
+  isBusyPhase,
   isLivePhase,
   isTerminalPhase,
   makeSessionId,
@@ -21,6 +24,7 @@ import {
   queryTabState,
   readExternalAbort,
   readPanelTabId,
+  readPickCancelled,
   readStateMessage,
   resolveStartTab,
   resolveTargetTab,
@@ -51,10 +55,15 @@ export interface SessionController {
   resumeBusy: boolean;
   liveSpeed: number;
   countdownRemainingMs: number;
-  start: (plan: Plan) => Promise<void>;
+  start: (plan: Plan, options?: { theme?: 'light' | 'dark' }) => Promise<void>;
   stop: () => Promise<void>;
+  cancelPick: () => Promise<void>;
   togglePause: () => Promise<void>;
   resume: () => Promise<void>;
+  /** Leaves a completed/aborted/error view and returns to the main screen. */
+  dismiss: () => void;
+  /** Clears a stale picker/start error shown on the main screen. */
+  clearError: () => void;
   updateLiveSpeed: (factor: number) => void;
 }
 
@@ -171,6 +180,31 @@ export function useSession(): SessionController {
     [clearStopFallback, resetLiveSpeed, setPhaseBoth],
   );
 
+  /**
+   * Returns to the main screen when the in-page picker was cancelled (Esc or
+   * Cancel), without touching any running session.
+   */
+  const resetPickToIdle = useCallback(
+    (sid?: string): boolean => {
+      if (phaseRef.current !== 'picking') return false;
+      if (sid !== undefined && sessionIdRef.current !== sid) return false;
+      clearStopFallback();
+      stoppingRef.current = false;
+      setStopping(false);
+      sessionIdRef.current = null;
+      targetTabIdRef.current = null;
+      stateTrackRef.current = EMPTY_STATE_TRACK;
+      countdownDeadlineRef.current = null;
+      setCountdownRemainingMs(0);
+      setSessionState(null);
+      setSessionError(null);
+      setPhaseBoth('idle');
+      resetLiveSpeed();
+      return true;
+    },
+    [clearStopFallback, resetLiveSpeed, setPhaseBoth],
+  );
+
   const applyIncomingState = useCallback(
     (incoming: SessionState) => {
       const currentPhase = phaseRef.current;
@@ -265,11 +299,19 @@ export function useSession(): SessionController {
 
   const applyExternalAbort = useCallback(
     (info: ExternalAbortInfo) => {
-      if (!isLivePhase(phaseRef.current)) return;
+      if (!isBusyPhase(phaseRef.current)) return;
       const target = targetTabIdRef.current;
       if (info.tabId === undefined && info.sessionId === undefined) return;
       if (info.tabId !== undefined && (target === null || info.tabId !== target)) return;
       if (info.sessionId !== undefined && info.sessionId !== sessionIdRef.current) return;
+
+      // A picker never locked or edited anything: returning to the main
+      // screen is clearer than a "typing stopped" view.
+      if (phaseRef.current === 'picking') {
+        resetPickToIdle();
+        setSessionError(`Picker closed — ${describeReason(info.reason)}.`);
+        return;
+      }
 
       const sid = sessionIdRef.current ?? info.sessionId ?? '';
       const message = `Stopped — ${describeReason(info.reason)}. Target field released.`;
@@ -303,7 +345,7 @@ export function useSession(): SessionController {
       sessionIdRef.current = null;
       resetLiveSpeed();
     },
-    [clearStopFallback, resetLiveSpeed, setPhaseBoth],
+    [clearStopFallback, resetLiveSpeed, resetPickToIdle, setPhaseBoth],
   );
 
   /**
@@ -313,7 +355,7 @@ export function useSession(): SessionController {
    * records are never resurrected without a page script behind them.
    */
   const hydrateFromTab = useCallback(async () => {
-    if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+    if (sessionIdRef.current !== null || isBusyPhase(phaseRef.current) || armingRef.current) return;
     if (!hasChromeTabs()) return;
 
     let tabId: number | null = panelTabId;
@@ -327,7 +369,7 @@ export function useSession(): SessionController {
       }
     }
     if (tabId === null) return;
-    if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+    if (sessionIdRef.current !== null || isBusyPhase(phaseRef.current) || armingRef.current) return;
 
     const content = await queryTabState(tabId);
     let state = content.state;
@@ -338,7 +380,7 @@ export function useSession(): SessionController {
       }
     }
     if (!state) return;
-    if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+    if (sessionIdRef.current !== null || isBusyPhase(phaseRef.current) || armingRef.current) return;
 
     targetTabIdRef.current = tabId;
     sessionIdRef.current = state.sessionId;
@@ -354,7 +396,7 @@ export function useSession(): SessionController {
     void hydrateFromTab();
     const onVisible = (): void => {
       if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
-      if (sessionIdRef.current !== null || isLivePhase(phaseRef.current) || armingRef.current) return;
+      if (sessionIdRef.current !== null || isBusyPhase(phaseRef.current) || armingRef.current) return;
       void hydrateFromTab();
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -380,6 +422,14 @@ export function useSession(): SessionController {
         applyIncomingState(stateMessage);
         return;
       }
+      const cancelled = readPickCancelled(message);
+      if (cancelled) {
+        const target = targetTabIdRef.current;
+        const senderTabId = sender?.tab?.id;
+        if (typeof senderTabId === 'number' && target !== null && senderTabId !== target) return;
+        resetPickToIdle(cancelled.sessionId);
+        return;
+      }
       const external = readExternalAbort(message);
       if (external) applyExternalAbort(external);
     };
@@ -391,12 +441,12 @@ export function useSession(): SessionController {
         // Listener already gone (extension context invalidated).
       }
     };
-  }, [applyIncomingState, applyExternalAbort]);
+  }, [applyIncomingState, applyExternalAbort, resetPickToIdle]);
 
   const start = useCallback(
-    async (plan: Plan): Promise<void> => {
+    async (plan: Plan, options?: { theme?: 'light' | 'dark' }): Promise<void> => {
       if (armingRef.current) return;
-      if (isLivePhase(phaseRef.current)) return;
+      if (isBusyPhase(phaseRef.current) || isTerminalPhase(phaseRef.current)) return;
       if (!plan || !plan.stats.feasible) return;
 
       armingRef.current = true;
@@ -437,26 +487,28 @@ export function useSession(): SessionController {
         sessionIdRef.current = sessionId;
         targetTabIdRef.current = tab.id;
         stateTrackRef.current = { sessionId, stateSeq: -1, resumable: false };
-        countdownDeadlineRef.current = Date.now() + countdownMs;
+        countdownDeadlineRef.current = null;
         lastSpeedSentRef.current = null;
         liveSpeedRef.current = 1;
         setLiveSpeedState(1);
-        setCountdownRemainingMs(countdownMs);
+        setCountdownRemainingMs(0);
         setSessionState(null);
-        setPhaseBoth('countdown');
+        // Picking starts immediately; the countdown begins only after a valid pick.
+        setPhaseBoth('picking');
 
-        const armMessage: ArmMessage = {
-          type: 'TG_ARM',
+        const pickMessage: PickMessage = {
+          type: 'TG_PICK',
           plan,
           countdownMs,
           sessionId,
+          ...(options?.theme ? { theme: options.theme } : {}),
         };
 
         let ack: unknown;
         try {
-          ack = await sendToTab(tab.id, armMessage);
+          ack = await sendToTab(tab.id, pickMessage);
         } catch (error) {
-          // The plan never landed; reset the UI to a safe idle state.
+          // The picker never opened; reset the UI to a safe idle state.
           clearStopFallback();
           sessionIdRef.current = null;
           targetTabIdRef.current = null;
@@ -466,7 +518,7 @@ export function useSession(): SessionController {
           setPhaseBoth('idle');
           const host = hostOf(tab.url);
           throw new Error(
-            `Couldn't start${host ? ` on ${host}` : ''}: ${errorMessage(error)}. Reload the page and try again.`,
+            `Couldn't open the field picker${host ? ` on ${host}` : ''}: ${errorMessage(error)}. Reload the page and try again.`,
           );
         }
 
@@ -485,7 +537,7 @@ export function useSession(): SessionController {
               'The page script is busy with another session. Stop it in the page HUD or reload the page, then try again.',
             );
           }
-          throw new Error(errorText || 'The page script rejected the session.');
+          throw new Error(errorText || 'The page script rejected the field picker.');
         }
       } catch (error) {
         setSessionError(errorMessage(error));
@@ -540,6 +592,70 @@ export function useSession(): SessionController {
       }
     }
   }, [clearStopFallback, finalizeStopLocally]);
+
+  /** Cancels the in-page picker (Cancel button or Esc broadcast). */
+  const cancelPick = useCallback(async (): Promise<void> => {
+    if (phaseRef.current !== 'picking' || stoppingRef.current) return;
+    const tabId = targetTabIdRef.current;
+    if (tabId === null) {
+      resetPickToIdle();
+      return;
+    }
+    const sid = sessionIdRef.current;
+    clearStopFallback();
+    stoppingRef.current = true;
+    setStopping(true);
+
+    const finish = (): void => {
+      clearStopFallback();
+      stoppingRef.current = false;
+      setStopping(false);
+      if (sessionIdRef.current !== sid) return;
+      resetPickToIdle(sid ?? undefined);
+    };
+
+    // Safety net: if the page script never confirms, clear locally.
+    stopFallbackRef.current = window.setTimeout(() => {
+      stopFallbackRef.current = null;
+      finish();
+    }, STOP_FALLBACK_MS);
+
+    const message: CancelPickMessage = { type: 'TG_CANCEL_PICK' };
+    try {
+      // ok:true (cancelled) or ok:false (already idle): either way the picker is gone.
+      await sendToTab(tabId, message);
+      finish();
+    } catch {
+      // Content script unreachable (tab closed/navigated): clear immediately.
+      finish();
+    }
+  }, [clearStopFallback, resetPickToIdle]);
+
+  /** Leaves a completed/aborted/error view, hides the page HUD, returns to idle. */
+  const dismiss = useCallback((): void => {
+    if (!isTerminalPhase(phaseRef.current)) return;
+    const tabId = targetTabIdRef.current;
+    if (tabId !== null) {
+      const message: DismissHudMessage = { type: 'TG_DISMISS_HUD' };
+      void sendToTab(tabId, message).catch(() => {
+        // The page may be gone; leaving the terminal view is still local.
+      });
+    }
+    clearStopFallback();
+    stoppingRef.current = false;
+    setStopping(false);
+    pauseBusyRef.current = false;
+    setPauseBusy(false);
+    resumingRef.current = false;
+    resumeBusyRef.current = false;
+    setResumeBusy(false);
+    countdownDeadlineRef.current = null;
+    setCountdownRemainingMs(0);
+    setSessionState(null);
+    setSessionError(null);
+    setPhaseBoth('idle');
+    resetLiveSpeed();
+  }, [clearStopFallback, resetLiveSpeed, setPhaseBoth]);
 
   const togglePause = useCallback(async (): Promise<void> => {
     const current = phaseRef.current;
@@ -629,6 +745,10 @@ export function useSession(): SessionController {
     }
   }, [setPhaseBoth]);
 
+  const clearError = useCallback((): void => {
+    setSessionError(null);
+  }, []);
+
   const updateLiveSpeed = useCallback((factor: number): void => {
     if (!Number.isFinite(factor)) return;
     const next = clamp(Math.round(factor * 100) / 100, 0.5, 2);
@@ -658,8 +778,11 @@ export function useSession(): SessionController {
     countdownRemainingMs,
     start,
     stop,
+    cancelPick,
     togglePause,
     resume,
+    dismiss,
+    clearError,
     updateLiveSpeed,
   };
 }

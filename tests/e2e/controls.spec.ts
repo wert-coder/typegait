@@ -2,11 +2,16 @@ import { expect, test, type Page } from '@playwright/test';
 import { launchHarness, stopFixtureServer, type Harness } from './helpers';
 import {
   byTestId,
+  closeSettings,
   configurePanel,
+  dismissCompleted,
+  dismissStopped,
   expectNoErrorBanner,
   hudControl,
+  openSettings,
   readFieldValue,
   readPhaseSnapshot,
+  setCheckbox,
   startSession,
   waitForPartialTyping,
   waitForPhase,
@@ -54,27 +59,19 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     await stopFixtureServer();
   });
 
-  test('Lightspeed preset reaches 6,000 WPM and custom speed reaches the 10,000 WPM ceiling', async () => {
+  test('reaches 6,000 WPM via the slider and the validated 10,000 WPM ceiling as custom speeds', async () => {
     test.setTimeout(60_000);
     const h = harness!;
 
-    // The preset exists above Warp and advertises the new fast speed.
-    await expect(
-      byTestId(h.sidepanel, 'profile-select').locator('option[value="lightspeed"]'),
-    ).toContainText(/Lightspeed.*6,000 WPM/);
-
     await configurePanel(h.sidepanel, {
       text: LIGHT_TEXT,
-      seed: 5,
-      profile: 'lightspeed',
+      wpm: 6000,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
-    await expect(byTestId(h.sidepanel, 'wpm-input')).toHaveValue('6000');
-    await expect
-      .poll(async () => (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' '))
-      .toMatch(/6,?000\s*WPM/i);
+    await expect(byTestId(h.sidepanel, 'speed-value')).toHaveText('6,000 WPM');
+    await expect(byTestId(h.sidepanel, 'pace-readout')).toHaveText('6,000 WPM');
 
     const startedAt = Date.now();
     await startSession(h.sidepanel, h.fixture, '#target-input');
@@ -83,27 +80,27 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     expect(await readFieldValue(h.fixture, '#other-input')).toBe('');
     // Well over the old 2,000 WPM ceiling: ~0.2s active plus the 1s countdown.
     expect(Date.now() - startedAt).toBeLessThan(8_000);
-    // Completing restores the full panel from the minimal live view.
-    await expect(h.sidepanel.locator('form.app')).toHaveAttribute('data-live', 'false');
+
+    // Completing shows the completed view; Done restores the full main screen.
+    await expect(byTestId(h.sidepanel, 'view-completed')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveCount(0);
+    await dismissCompleted(h.sidepanel);
     await expect(byTestId(h.sidepanel, 'text-input')).toBeVisible();
     await expect(byTestId(h.sidepanel, 'plan-summary')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'pick-button')).toBeEnabled();
     await expectNoErrorBanner(h.sidepanel);
 
     // Re-arm into a cleared field at the validated 10,000 WPM ceiling.
     await h.fixture.locator('#target-input').fill('');
     await configurePanel(h.sidepanel, {
       text: LIGHT_TEXT,
-      seed: 5,
-      profile: 'custom',
       wpm: 10000,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
-    await expect(byTestId(h.sidepanel, 'wpm-input')).toHaveValue('10000');
-    await expect
-      .poll(async () => (await byTestId(h.sidepanel, 'plan-summary').innerText()).replace(/\s+/g, ' '))
-      .toMatch(/10,?000\s*WPM/i);
+    await expect(byTestId(h.sidepanel, 'speed-value')).toHaveText('10,000 WPM');
+    await expect(byTestId(h.sidepanel, 'pace-readout')).toHaveText('10,000 WPM');
 
     await startSession(h.sidepanel, h.fixture, '#target-input');
     await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 15_000 });
@@ -117,20 +114,21 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: KEY_LOCK_TEXT,
-      seed: 11,
-      profile: 'average',
       wpm: 60,
       countdownSec: 3,
       mistakeRate: 0,
       rewriteRate: 0,
     });
     // Keyboard lock is on by default.
+    await openSettings(h.sidepanel);
     await expect(byTestId(h.sidepanel, 'lock-keyboard-input')).toBeChecked();
+    await closeSettings(h.sidepanel);
 
-    await startSession(h.sidepanel, h.fixture, '#target-input', 3_000);
+    await startSession(h.sidepanel, h.fixture, '#target-input');
     await waitForPhase(h.sidepanel, 'countdown', { timeoutMs: 3_000 });
     expect(await hudPanelAttribute(h.fixture, 'data-keyboard-lock')).toBe('on');
-    await expect(hudControl(h.fixture, 'hud-detail')).toContainText(/Click the field/i);
+    await expect(hudControl(h.fixture, 'hud-detail')).toContainText(/Field selected/i);
+    await expect(hudControl(h.fixture, 'hud-detail')).toContainText(/countdown ends/i);
 
     // Physical keys during the countdown are swallowed and never abort it.
     await h.fixture.keyboard.press('q');
@@ -177,17 +175,22 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     // A user Stop is never resumable.
     await expect(byTestId(h.sidepanel, 'resume-button')).toHaveCount(0);
     await expect(hudControl(h.fixture, 'hud-resume')).toBeHidden();
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toHaveText(
+      'You stopped typing. The field was released.',
+    );
 
-    // Turn the lock off: the old abort-on-typing behaviour must return.
+    // Turn the lock off in Settings: the old abort-on-typing behaviour must return.
+    await dismissStopped(h.sidepanel);
+    await expect(byTestId(h.sidepanel, 'view-main')).toBeVisible();
     await h.fixture.locator('#target-input').fill('');
-    const lockToggle = byTestId(h.sidepanel, 'lock-keyboard-input');
-    await lockToggle.evaluate((element) => {
-      (element as HTMLInputElement).click();
-    });
-    await expect(lockToggle).not.toBeChecked();
+    await openSettings(h.sidepanel);
+    await setCheckbox(h.sidepanel, 'lock-keyboard-input', false);
+    await expect(byTestId(h.sidepanel, 'lock-keyboard-input')).not.toBeChecked();
+    await closeSettings(h.sidepanel);
     await waitForPlan(h.sidepanel, KEY_LOCK_TEXT);
+    await expect(byTestId(h.sidepanel, 'pick-button')).toBeEnabled();
 
-    await startSession(h.sidepanel, h.fixture, '#target-input', 3_000);
+    await startSession(h.sidepanel, h.fixture, '#target-input');
     const lockOffPartial = await waitForPartialTyping(h.fixture, '#target-input', KEY_LOCK_TEXT, {
       timeoutMs: 15_000,
     });
@@ -209,8 +212,6 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: RESUME_TEXT,
-      seed: 41,
-      profile: 'average',
       wpm: 120,
       countdownSec: 1,
       mistakeRate: 0,
@@ -233,13 +234,15 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     expect(stopped.length).toBeLessThan(RESUME_TEXT.length);
     expect(RESUME_TEXT.startsWith(stopped)).toBe(true);
 
-    // The full panel returns and both the panel and HUD offer an explicit Continue.
-    await expect(h.sidepanel.locator('form.app')).toHaveAttribute('data-live', 'false');
-    await expect(byTestId(h.sidepanel, 'text-input')).toBeVisible();
+    // The stopped view explains the reason and offers an explicit Continue.
+    const stoppedView = byTestId(h.sidepanel, 'view-aborted');
+    await expect(stoppedView).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveCount(0);
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/focus moved away/i);
+    await expect(stoppedView).toContainText(/Continue re-checks the same field/i);
     const panelResume = byTestId(h.sidepanel, 'resume-button');
     await expect(panelResume).toBeVisible();
     await expect(panelResume).toBeEnabled();
-    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/Continue/i);
     const hudResume = hudControl(h.fixture, 'hud-resume');
     await expect(hudResume).toBeVisible();
     await expect(hudResume).toHaveText('Continue');
@@ -273,8 +276,6 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: RESUME_TEXT,
-      seed: 43,
-      profile: 'average',
       wpm: 120,
       countdownSec: 1,
       mistakeRate: 0,
@@ -315,8 +316,6 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: RESUME_TEXT,
-      seed: 47,
-      profile: 'average',
       wpm: 120,
       countdownSec: 1,
       mistakeRate: 0,
@@ -351,8 +350,9 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     await clickInBackground(h.sidepanel, 'resume-button');
     await expect(byTestId(h.sidepanel, 'resume-button')).toHaveCount(0);
     await expect(hudControl(h.fixture, 'hud-resume')).toBeHidden();
+    // The stopped view now surfaces the content script's exact verification reason.
     await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(
-      /typed text did not match the plan/i,
+      /modified outside Typegait/i,
     );
     await expect(hudControl(h.fixture, 'hud-detail')).toContainText(/Dismiss to hide/i);
 
@@ -364,69 +364,76 @@ test.describe('Lightspeed, keyboard lock, Continue and minimal live UI', () => {
     await expectNoErrorBanner(h.sidepanel);
   });
 
-  test('live session collapses the panel to only its progress box, then restores it', async () => {
+  test('live session shows only progress, time left, Pause and Stop in the running view', async () => {
     test.setTimeout(60_000);
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: RESUME_TEXT,
-      seed: 53,
-      profile: 'average',
       wpm: 120,
       countdownSec: 1,
       mistakeRate: 0,
       rewriteRate: 0,
     });
-    const form = h.sidepanel.locator('form.app');
-    const topbar = h.sidepanel.locator('.topbar');
-    const workspace = h.sidepanel.locator('.workspace');
-    await expect(form).toHaveAttribute('data-live', 'false');
-    await expect(topbar).toBeVisible();
-    await expect(workspace).toBeVisible();
+    const app = h.sidepanel.locator('div.app');
+    await expect(app).toHaveAttribute('data-phase', 'idle');
+    await expect(byTestId(h.sidepanel, 'view-main')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'text-input')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'plan-summary')).toBeVisible();
 
     await startSession(h.sidepanel, h.fixture, '#target-input');
     await waitForPartialTyping(h.fixture, '#target-input', RESUME_TEXT, { timeoutMs: 15_000 });
     await waitForPhase(h.sidepanel, 'active', { timeoutMs: 5_000 });
 
-    // Live mode keeps only the compact progress box in sight.
-    await expect(form).toHaveAttribute('data-live', 'true');
-    await expect(topbar).toBeHidden();
-    await expect(workspace).toBeHidden();
-    await expect(byTestId(h.sidepanel, 'text-input')).toBeHidden();
-    await expect(byTestId(h.sidepanel, 'plan-summary')).toBeHidden();
-    await expect(h.sidepanel.locator('.dock')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'status-pill')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'session-status-text')).toBeVisible();
+    // Live mode replaces the editor with the minimal running view.
+    await expect(app).toHaveAttribute('data-phase', 'active');
+    const runningView = byTestId(h.sidepanel, 'view-running');
+    await expect(runningView).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'view-main')).toHaveCount(0);
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveCount(0);
+    await expect(byTestId(h.sidepanel, 'plan-summary')).toHaveCount(0);
+    await expect(byTestId(h.sidepanel, 'settings-button')).toHaveCount(0);
     await expect(byTestId(h.sidepanel, 'progress-bar')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'live-speed-input')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'live-speed-value')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'pause-button')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'stop-button')).toBeVisible();
-    const box = await h.sidepanel.locator('.dock').boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.height).toBeLessThan(320);
+    await expect(byTestId(h.sidepanel, 'progress-text')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'time-left')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'time-left')).toContainText(/left$/);
+    // Exactly Pause and Stop: no speed trim, timeline, pins, seed, or text fields.
+    const runningButtons = runningView.locator('button');
+    await expect(runningButtons).toHaveCount(2);
+    await expect(runningButtons.nth(0)).toHaveText('Pause');
+    await expect(runningButtons.nth(1)).toHaveText('Stop');
+    await expect(runningView.locator('input, textarea, select, a')).toHaveCount(0);
 
-    // Paused is still a live session: the panel stays collapsed.
+    // Paused is still the running view.
     const hudPause = hudControl(h.fixture, 'hud-pause');
     await hudPause.click();
     await waitForPhase(h.sidepanel, 'paused', { timeoutMs: 5_000 });
-    await expect(form).toHaveAttribute('data-live', 'true');
-    await expect(workspace).toBeHidden();
+    await expect(app).toHaveAttribute('data-phase', 'paused');
+    await expect(runningView).toBeVisible();
     await expect(byTestId(h.sidepanel, 'pause-button')).toHaveText('Continue');
-    await expect(byTestId(h.sidepanel, 'text-input')).toBeHidden();
+    await expect(byTestId(h.sidepanel, 'time-left')).toContainText(/left$/);
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveCount(0);
 
     await hudPause.click();
     await waitForPhase(h.sidepanel, 'active', { timeoutMs: 5_000 });
 
-    // Stopping restores the full editor and hides the live-only speed trim.
+    // Stopping shows the plain-language stopped view with no Continue for a user stop.
     await clickInBackground(h.sidepanel, 'stop-button');
     await waitForPhase(h.sidepanel, 'aborted', { timeoutMs: 5_000 });
-    await expect(form).toHaveAttribute('data-live', 'false');
-    await expect(topbar).toBeVisible();
-    await expect(workspace).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'text-input')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'plan-summary')).toBeVisible();
-    await expect(byTestId(h.sidepanel, 'live-speed-input')).toBeHidden();
+    await expect(byTestId(h.sidepanel, 'view-aborted')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toHaveText(
+      'You stopped typing. The field was released.',
+    );
     await expect(byTestId(h.sidepanel, 'resume-button')).toHaveCount(0);
+    await expect(byTestId(h.sidepanel, 'back-button')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveCount(0);
+
+    // Back dismisses the stopped view and HUD, restoring the main editor.
+    await dismissStopped(h.sidepanel);
+    await expect(app).toHaveAttribute('data-phase', 'idle');
+    await expect(byTestId(h.sidepanel, 'view-main')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveValue(RESUME_TEXT);
+    await expect(byTestId(h.sidepanel, 'plan-summary')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'pick-button')).toBeEnabled();
     await expectNoErrorBanner(h.sidepanel);
   });
 });

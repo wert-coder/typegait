@@ -23,6 +23,7 @@ import {
   type BackgroundToContentMessage,
   type ExternalAbortBroadcast,
   type GetStateMessage,
+  type PickCancelledMessage,
   type SessionPhase,
   type SessionState,
   type StateMessage,
@@ -35,6 +36,7 @@ import {
 } from '../shared/ticker';
 
 const ACTIVE_PHASES: ReadonlySet<SessionPhase> = new Set<SessionPhase>([
+  'picking',
   'countdown',
   'active',
   'paused',
@@ -308,6 +310,28 @@ function handleStateMessage(message: StateMessage, sender: chrome.runtime.Messag
   });
 }
 
+/**
+ * A cancelled picker never reached countdown/typing. Clear its active record
+ * so navigation/close events cannot treat the tab as running a session.
+ */
+function handlePickCancelled(
+  message: PickCancelledMessage,
+  sender: chrome.runtime.MessageSender,
+): Promise<void> {
+  return enqueue(async () => {
+    await ensureRestored();
+    const tabId = sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
+    if (tabId === null) return;
+    const existing = sessions.get(tabId);
+    if (existing && existing.sessionId === message.sessionId) {
+      sessions.delete(tabId);
+      const latest = latestStates.get(tabId);
+      if (latest && latest.sessionId === message.sessionId) latestStates.delete(tabId);
+      await writeStoredSessions();
+    }
+  });
+}
+
 function handleTabRemoved(tabId: number): Promise<void> {
   return enqueue(async () => {
     await ensureRestored();
@@ -503,6 +527,14 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
       if (!isRecord(message)) return undefined;
       if (message.type === 'TG_STATE') {
         void handleStateMessage(message as unknown as StateMessage, sender);
+        return undefined;
+      }
+      if (message.type === 'TG_PICK_CANCELLED') {
+        // Validate the sessionId before clearing any record; the broadcast is
+        // also heard by extension pages, which ignore it here.
+        if (typeof message.sessionId === 'string' && message.sessionId.length > 0) {
+          void handlePickCancelled(message as unknown as PickCancelledMessage, sender);
+        }
         return undefined;
       }
       if (message.type === 'TG_GET_STATE') {

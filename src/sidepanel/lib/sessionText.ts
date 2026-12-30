@@ -41,7 +41,93 @@ export function computeProgress(
   return { current, total, percent };
 }
 
-/** Human status line shown under the phase pill and announced politely. */
+/** Remaining plan delay from the current op, scaled by the live speed factor. */
+export function estimateRemainingMs(plan: Plan | null, sessionState: SessionState | null): number {
+  if (!plan) return 0;
+  if (!sessionState) return Math.max(0, plan.stats.totalDelayMs);
+  const total = plan.ops.length;
+  const start = Math.max(0, Math.min(total, Math.trunc(sessionState.currentOpIndex) || 0));
+  let remaining = 0;
+  for (let i = start; i < total; i += 1) {
+    const delay = plan.ops[i]?.delayMs;
+    if (typeof delay === 'number' && Number.isFinite(delay) && delay > 0) remaining += delay;
+  }
+  const rawFactor = sessionState.speedFactor;
+  const factor =
+    typeof rawFactor === 'number' && Number.isFinite(rawFactor) && rawFactor > 0
+      ? Math.max(0.5, Math.min(2, rawFactor))
+      : 1;
+  return remaining / factor;
+}
+
+/** Time-left copy shown by the running view for countdown, active and paused. */
+export function runningTimeLeftText(
+  phase: 'countdown' | 'active' | 'paused',
+  plan: Plan | null,
+  sessionState: SessionState | null,
+  countdownRemainingMs: number,
+): string {
+  const stateCountdown =
+    sessionState && typeof sessionState.countdownRemainingMs === 'number'
+      ? sessionState.countdownRemainingMs
+      : null;
+  if (phase === 'countdown') {
+    return `Starting in ${formatCountdown(Math.max(0, countdownRemainingMs))}s`;
+  }
+  if (phase === 'paused' && stateCountdown !== null) {
+    return `${formatCountdown(Math.max(0, stateCountdown))}s left`;
+  }
+  return `${formatEta(estimateRemainingMs(plan, sessionState))} left`;
+}
+
+/** Plain-language stop/error reason for the stopped view. */
+export function describeStoppedReason(
+  phase: 'aborted' | 'error',
+  sessionState: SessionState | null,
+  sessionError: string | null,
+): string {
+  const stateMessage = sessionState?.message?.trim() ?? '';
+  const customError = sessionError?.trim() ?? '';
+  if (phase === 'error') {
+    if (stateMessage) return stateMessage;
+    if (customError) return customError;
+    return `Typegait couldn't finish because ${describeReason(sessionState?.reasonCode ?? 'error')}.`;
+  }
+  const reasonCode = sessionState?.reasonCode;
+  if (reasonCode === 'user') {
+    return 'You stopped typing. The field was released.';
+  }
+  if (stateMessage) {
+    const stripped = stateMessage.replace(/^Stopped\s*[—:-]\s*/i, '').trim();
+    if (stripped) return capitalizeFirst(stripped);
+  }
+  if (customError) return customError;
+  return `Typing stopped because ${describeReason(reasonCode ?? 'user')}.`;
+}
+
+/** Summary sentence for the completed view. */
+export function buildCompletedSummary(plan: Plan | null, sessionState: SessionState | null): string {
+  const chars = plan ? plan.stats.chars : 0;
+  const elapsedMs = sessionState && Number.isFinite(sessionState.elapsedMs) ? sessionState.elapsedMs : 0;
+  if (chars > 0 && elapsedMs > 0) {
+    return `Typed ${chars} ${chars === 1 ? 'character' : 'characters'} in ${formatEta(elapsedMs)}. The field was released.`;
+  }
+  if (chars > 0) {
+    return `Typed ${chars} ${chars === 1 ? 'character' : 'characters'}. The field was released.`;
+  }
+  const message = sessionState?.message?.trim();
+  if (message && message.toLowerCase() !== 'done') return message;
+  return 'All done. The field was released.';
+}
+
+function capitalizeFirst(text: string): string {
+  return text.length > 0 ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+/**
+ * Compact status line (used by tests and as a fallback):
+ * picking, countdown, live progress and terminal views.
+ */
 export function buildSessionStatus(input: StatusTextInput): string {
   const { phase, plan, sessionState, countdownRemainingMs, arming, stopping, sessionError } = input;
   const state = sessionState;
@@ -51,97 +137,47 @@ export function buildSessionStatus(input: StatusTextInput): string {
     return 'Stopping… waiting for the page to release the field.';
   }
 
+  if (phase === 'picking') {
+    return 'Pick a field on the page. Esc cancels.';
+  }
+
   if (phase === 'countdown') {
     const seconds = formatCountdown(countdownRemainingMs);
-    const remainingMs = Number.isFinite(countdownRemainingMs) ? countdownRemainingMs : 0;
-    const lead = 'Click the target field on the page';
-    return remainingMs > 50 ? `${lead} — typing starts in ${seconds}s.` : `${lead} — starting now.`;
+    return `Starting in ${seconds}s.`;
   }
 
   if (phase === 'paused') {
-    // A countdown paused before any target lock reports its frozen remainder.
     if (state && typeof state.countdownRemainingMs === 'number' && Number.isFinite(state.countdownRemainingMs)) {
-      const remainingMs = state.countdownRemainingMs;
-      const seconds = formatCountdown(remainingMs);
-      return remainingMs > 50
-        ? `Paused before start — click Continue to resume the countdown (${seconds}s left).`
-        : 'Paused before start — click Continue to resume.';
+      return `Paused — ${formatCountdown(state.countdownRemainingMs)}s left before typing starts.`;
     }
-    const total =
-      state && state.planOpCount > 0 ? state.planOpCount : plan ? plan.stats.ops : 0;
+    const total = state && state.planOpCount > 0 ? state.planOpCount : plan ? plan.stats.ops : 0;
     const current = state ? Math.max(0, Math.min(total, state.currentOpIndex)) : 0;
     const base = stateMessage || 'Paused — click Continue to resume typing.';
     return total > 0 ? `${base} · ${current}/${total} ops` : base;
   }
 
   if (phase === 'active') {
-    const total =
-      state && state.planOpCount > 0 ? state.planOpCount : plan ? plan.stats.ops : 0;
+    const total = state && state.planOpCount > 0 ? state.planOpCount : plan ? plan.stats.ops : 0;
     const current = state ? Math.max(0, Math.min(total, state.currentOpIndex)) : 0;
     const base = stateMessage || 'Typing into the locked field.';
     return total > 0 ? `${base} · ${current}/${total} ops` : base;
   }
 
   if (arming) {
-    return 'Checking the page and waking the page script…';
+    return 'Opening the field picker on the page…';
   }
 
   if (phase === 'completed') {
-    // The page script's completion message is generic ("Done"); compose the
-    // full human summary instead when it carries no details.
-    if (stateMessage && stateMessage.toLowerCase() !== 'done') return stateMessage;
-    const detail =
-      plan && state && state.elapsedMs > 0
-        ? ` — ${plan.stats.chars} chars in ${formatEta(state.elapsedMs)}`
-        : plan
-          ? ` — ${plan.stats.chars} chars`
-          : '';
-    return `Completed${detail}. Target field released.`;
+    return buildCompletedSummary(plan, state);
   }
 
   if (phase === 'aborted') {
-    const released = 'Target field released.';
-    const reasonCode = state?.reasonCode;
-    // A safety-guard abort keeps a recovery snapshot until the user explicitly
-    // chooses Continue; make that option obvious instead of sounding final.
-    if (state?.resumable === true && reasonCode !== 'user' && reasonCode !== 'external') {
-      const detail =
-        reasonCode && reasonCode !== 'error'
-          ? `Stopped — ${describeReason(reasonCode)}.`
-          : stateMessage
-            ? `Stopped — ${stateMessage.replace(/[.\s]+$/, '').replace(/^stopped\s*[:—-]?\s*/i, '').toLowerCase()}.`
-            : 'Session stopped.';
-      return `${detail} Field released. Click Continue to re-check the same field and finish.`;
-    }
-    if (reasonCode === 'user') return `Stopped by user. ${released}`;
-    if (reasonCode === 'external') {
-      // applyExternalAbort() stores a ready-made message with the concrete
-      // background reason (e.g. "Stopped — active tab changed. Target field released.").
-      if (stateMessage && /^Stopped\s+—/i.test(stateMessage) && /released/i.test(stateMessage)) {
-        return stateMessage;
-      }
-      return `Stopped — ${describeReason('external')}. ${released}`;
-    }
-    if (reasonCode && reasonCode !== 'error') {
-      return `Stopped — ${describeReason(reasonCode)}. ${released}`;
-    }
-    if (stateMessage) {
-      const clean = stateMessage.replace(/[.\s]+$/, '');
-      if (/released/i.test(clean)) return stateMessage;
-      if (/^stopped\b/i.test(clean)) return `${clean}. ${released}`;
-      return `Stopped — ${clean.charAt(0).toLowerCase()}${clean.slice(1)}. ${released}`;
-    }
-    return `Stopped — ${describeReason(state?.reasonCode ?? 'user')}. ${released}`;
+    return describeStoppedReason('aborted', state, sessionError);
   }
 
   if (phase === 'error') {
-    if (stateMessage) return stateMessage;
-    if (sessionError) return sessionError;
-    return `Session error — ${describeReason(state?.reasonCode ?? 'error')}.`;
+    return describeStoppedReason('error', state, sessionError);
   }
 
-  // Idle
-  return plan
-    ? 'Plan ready. Click Start, then click the field on the page.'
-    : 'Paste text above to preview a plan.';
+  return plan ? 'Ready to pick a field.' : 'Add text to begin.';
 }

@@ -46,11 +46,11 @@ afterEach(() => {
 
 describe('status/detail formatting', () => {
   it('formats countdown with remaining whole seconds', () => {
-    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 3000 }))).toBe('Click a field… 3');
-    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 3001 }))).toBe('Click a field… 4');
-    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 2000 }))).toBe('Click a field… 2');
-    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 1 }))).toBe('Click a field… 1');
-    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 0 }))).toBe('Click a field… 0');
+    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 3000 }))).toBe('Starting in 3…');
+    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 3001 }))).toBe('Starting in 4…');
+    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 2000 }))).toBe('Starting in 2…');
+    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 1 }))).toBe('Starting in 1…');
+    expect(hudStatusText(view({ phase: 'countdown', countdownRemainingMs: 0 }))).toBe('Starting in 0…');
   });
 
   it('formats active, paused, completed, aborted and error states with generic labels', () => {
@@ -136,7 +136,7 @@ describe('Hud shadow DOM', () => {
     const progress = () => shadowQuery(hud, 'hud-progress');
 
     hud.update(view({ phase: 'countdown', countdownRemainingMs: 3000 }));
-    expect(status()).toBe('Click a field… 3');
+    expect(status()).toBe('Starting in 3…');
     expect(pause().disabled).toBe(false);
     expect(pause().textContent).toBe('Pause');
     expect(stop().disabled).toBe(false);
@@ -144,7 +144,7 @@ describe('Hud shadow DOM', () => {
     expect(progress().getAttribute('aria-valuenow')).toBe('0');
 
     hud.update(view({ phase: 'countdown', countdownRemainingMs: 2000 }));
-    expect(status()).toBe('Click a field… 2');
+    expect(status()).toBe('Starting in 2…');
 
     hud.update(view({ phase: 'active', targetLabel: 'input[type=text]', currentOpIndex: 3 }));
     expect(status()).toBe('Typing input[type=text] · 3/10');
@@ -174,8 +174,9 @@ describe('Hud shadow DOM', () => {
 
     hud.update(view({ phase: 'completed', targetLabel: 'textarea', currentOpIndex: 10 }));
     expect(status()).toBe('Done · textarea · 10/10');
-    expect(pause().disabled).toBe(true);
-    expect(stop().disabled).toBe(true);
+    // Terminal states hide Pause/Stop; only Dismiss (and Continue when resumable) remains.
+    expect(pause().hidden).toBe(true);
+    expect(stop().hidden).toBe(true);
     expect(dismiss().hidden).toBe(false);
     expect(progress().getAttribute('aria-valuenow')).toBe('100');
 
@@ -192,6 +193,8 @@ describe('Hud shadow DOM', () => {
     expect(shadowQuery(hud, 'hud').getAttribute('data-phase')).toBe('aborted');
     expect(shadowQuery(hud, 'hud').getAttribute('data-reason-code')).toBe('focus-change');
     expect(dismiss().hidden).toBe(false);
+    expect(pause().hidden).toBe(true);
+    expect(stop().hidden).toBe(true);
     expect(shadowQuery(hud, 'hud-detail').textContent).toContain('focus-change');
 
     hud.update(
@@ -346,7 +349,7 @@ describe('Hud shadow DOM', () => {
     expect(resumeBtn().hidden).toBe(false);
     expect(resumeBtn().disabled).toBe(false);
     expect(resumeBtn().textContent).toBe('Continue');
-    expect(pauseBtn().disabled).toBe(true);
+    expect(pauseBtn().hidden).toBe(true);
     expect(dismissBtn().hidden).toBe(false);
     expect(shadowQuery(hud, 'hud').getAttribute('data-reason-code')).toBe('focus-change');
 
@@ -369,6 +372,16 @@ describe('Hud shadow DOM', () => {
     );
     expect(resumeBtn().hidden).toBe(true);
     expect(resumeBtn().disabled).toBe(true);
+  });
+
+  it('reflects an explicit theme on the panel and clears it when omitted', () => {
+    const { hud } = makeHud();
+    hud.update(view({ phase: 'active', targetLabel: 'input[type=text]', currentOpIndex: 1, theme: 'dark' }));
+    expect(shadowQuery(hud, 'hud').getAttribute('data-theme')).toBe('dark');
+    hud.update(view({ phase: 'active', targetLabel: 'input[type=text]', currentOpIndex: 1, theme: 'light' }));
+    expect(shadowQuery(hud, 'hud').getAttribute('data-theme')).toBe('light');
+    hud.update(view({ phase: 'active', targetLabel: 'input[type=text]', currentOpIndex: 1 }));
+    expect(shadowQuery(hud, 'hud').hasAttribute('data-theme')).toBe(false);
   });
 
   it('marks keyboard-lock state on the panel and announces it in the status text', () => {

@@ -189,6 +189,7 @@ export function makeSessionId(): string {
 }
 
 const KNOWN_PHASES: ReadonlySet<string> = new Set<SessionPhase>([
+  'picking',
   'countdown',
   'active',
   'paused',
@@ -203,6 +204,11 @@ export function isSessionPhase(value: unknown): value is SessionPhase {
 
 export function isLivePhase(phase: string): phase is 'countdown' | 'active' | 'paused' {
   return phase === 'countdown' || phase === 'active' || phase === 'paused';
+}
+
+/** Phases that occupy the session slot before/during typing (picking + live). */
+export function isBusyPhase(phase: string): phase is 'picking' | 'countdown' | 'active' | 'paused' {
+  return phase === 'picking' || isLivePhase(phase);
 }
 
 export function isTerminalPhase(phase: string): phase is 'completed' | 'aborted' | 'error' {
@@ -329,6 +335,14 @@ export interface ExternalAbortInfo {
   tabId?: number;
   sessionId?: string;
   reason: string;
+}
+
+/** Validates the TG_PICK_CANCELLED broadcast (Esc in the in-page picker). */
+export function readPickCancelled(message: unknown): { sessionId: string } | null {
+  const record = asRecord(message);
+  if (!record || record.type !== 'TG_PICK_CANCELLED') return null;
+  if (typeof record.sessionId !== 'string' || record.sessionId.length === 0) return null;
+  return { sessionId: record.sessionId };
 }
 
 /** Validates an incoming TG_EXTERNAL_ABORT broadcast. */

@@ -1,6 +1,7 @@
 import type { Plan } from '../core/types';
 
 export type SessionPhase =
+  | 'picking'
   | 'countdown'
   | 'active'
   | 'paused'
@@ -74,6 +75,31 @@ export interface ArmMessage {
   sessionId: string;
 }
 
+/**
+ * Enter the in-page field picker. The content script highlights valid fields
+ * on hover, explains invalid ones, selects on click, and enters the countdown
+ * only after a valid pick. Esc cancels and returns to idle.
+ */
+export interface PickMessage {
+  type: 'TG_PICK';
+  plan: Plan;
+  countdownMs: number;
+  sessionId: string;
+  /** Resolved side-panel theme so the in-page overlays match it. */
+  theme?: 'light' | 'dark';
+}
+
+/** Cancels an active in-page field picker (side-panel Cancel button). */
+export interface CancelPickMessage {
+  type: 'TG_CANCEL_PICK';
+}
+
+/** Broadcast when the user presses Esc in the picker; no session started. */
+export interface PickCancelledMessage {
+  type: 'TG_PICK_CANCELLED';
+  sessionId: string;
+}
+
 export interface TogglePauseMessage {
   type: 'TG_TOGGLE_PAUSE';
 }
@@ -127,6 +153,8 @@ export interface ExternalAbortBroadcast {
 
 export type SidepanelToContentMessage =
   | ArmMessage
+  | PickMessage
+  | CancelPickMessage
   | TogglePauseMessage
   | ResumeMessage
   | AbortMessage
@@ -139,7 +167,7 @@ export type BackgroundToContentMessage =
   | TogglePauseMessage
   | AbortMessage;
 
-export type ExtensionBroadcastMessage = StateMessage | ExternalAbortBroadcast;
+export type ExtensionBroadcastMessage = StateMessage | ExternalAbortBroadcast | PickCancelledMessage;
 
 export interface PingResponse {
   ok: true;

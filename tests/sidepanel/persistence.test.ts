@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TIMING } from '../../src/core';
 import { draftFromTiming } from '../../src/sidepanel/lib/timingDraft';
 import {
-  DEFAULT_SEED_INPUT,
   DRAFT_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
   SETTINGS_VERSION,
@@ -55,9 +54,14 @@ afterEach(() => {
 });
 
 describe('side panel persistence', () => {
-  it('returns defaults when chrome.storage is unavailable', async () => {
+  it('returns v2 defaults when chrome.storage is unavailable', async () => {
     vi.stubGlobal('chrome', undefined);
     expect(await loadSettings()).toEqual(defaultSettings());
+    expect(defaultSettings()).toMatchObject({
+      version: SETTINGS_VERSION,
+      theme: 'system',
+      mode: 'natural',
+    });
     expect(await loadDraftText()).toBe('');
     // Writes are swallowed without throwing.
     await expect(saveSettings(defaultSettings())).resolves.toBeUndefined();
@@ -68,11 +72,9 @@ describe('side panel persistence', () => {
     const { local, session } = installChrome();
     const settings: StoredSettings = {
       version: SETTINGS_VERSION,
-      profileId: 'fast',
+      theme: 'dark',
+      mode: 'fast',
       timingDraft: { ...draftFromTiming(DEFAULT_TIMING), targetWpm: '420' },
-      seedInput: '99',
-      disabledEventIds: ['evt-1', 'evt-2'],
-      pins: { 'op-1': 250 },
     };
 
     await saveSettings(settings);
@@ -114,7 +116,7 @@ describe('side panel persistence', () => {
     await expect(saveDraftText('')).resolves.toBeUndefined();
   });
 
-  it('sanitizes malformed stored settings field by field', () => {
+  it('sanitizes malformed stored settings field by field and drops removed fields', () => {
     const base = defaultSettings();
     expect(sanitizeSettings(null)).toEqual(base);
     expect(sanitizeSettings('nope')).toEqual(base);
@@ -122,6 +124,8 @@ describe('side panel persistence', () => {
 
     const cleaned = sanitizeSettings({
       version: 99,
+      theme: 'neon',
+      mode: 'sprint',
       profileId: 'unknown-profile',
       seedInput: 42,
       timingDraft: {
@@ -130,25 +134,69 @@ describe('side panel persistence', () => {
         targetDuration: '00:45',
         countdownSec: 5,
         lockKeyboard: 'yes',
-        instant: true,
+        instant: false,
         extra: 'ignored',
         rhythmVariation: 'x'.repeat(100),
       },
-      disabledEventIds: ['a', 'a', 7, '', 'b', 'x'.repeat(300)],
-      pins: { keep: 120, negative: -1, nan: Number.NaN, text: '5', long: 12, ['k'.repeat(300)]: 5 },
+      disabledEventIds: ['a', 'b'],
+      pins: { keep: 120 },
     });
 
-    expect(cleaned.version).toBe(SETTINGS_VERSION);
-    expect(cleaned.profileId).toBe('average');
-    expect(cleaned.seedInput).toBe(DEFAULT_SEED_INPUT);
-    expect(cleaned.timingDraft).toEqual({
-      ...base.timingDraft,
-      targetWpm: '300',
-      targetDuration: '00:45',
-      instant: true,
+    expect(cleaned).toEqual({
+      version: SETTINGS_VERSION,
+      theme: 'system',
+      mode: 'natural',
+      timingDraft: {
+        ...base.timingDraft,
+        targetWpm: '300',
+        targetDuration: '00:45',
+      },
     });
-    expect(cleaned.disabledEventIds).toEqual(['a', 'b']);
-    expect(cleaned.pins).toEqual({ keep: 120, long: 12 });
+    expect(cleaned).not.toHaveProperty('profileId');
+    expect(cleaned).not.toHaveProperty('seedInput');
+    expect(cleaned).not.toHaveProperty('disabledEventIds');
+    expect(cleaned).not.toHaveProperty('pins');
+  });
+
+  it('migrates v1 fast profiles and instant payloads into the v2 mode', () => {
+    const fast = sanitizeSettings({
+      version: 1,
+      profileId: 'warp',
+      seedInput: '1337',
+      timingDraft: { ...draftFromTiming(DEFAULT_TIMING), targetWpm: '1000' },
+    });
+    expect(fast.version).toBe(SETTINGS_VERSION);
+    expect(fast.mode).toBe('fast');
+    expect(fast.timingDraft.targetWpm).toBe('1000');
+    expect(fast.timingDraft.instant).toBe(false);
+
+    const instant = sanitizeSettings({
+      version: 1,
+      profileId: 'instant',
+      timingDraft: { ...draftFromTiming(DEFAULT_TIMING), targetWpm: '10000', instant: true },
+    });
+    expect(instant.mode).toBe('instant');
+    expect(instant.timingDraft.instant).toBe(true);
+    expect(instant.timingDraft.targetWpm).toBe('10000');
+
+    // An explicit v2 mode wins over the legacy fields and normalizes Instant speed.
+    const legacyInstantWithExplicitMode = sanitizeSettings({
+      version: 1,
+      profileId: 'instant',
+      mode: 'natural',
+      timingDraft: { ...draftFromTiming(DEFAULT_TIMING), targetWpm: '300', instant: true },
+    });
+    expect(legacyInstantWithExplicitMode.mode).toBe('natural');
+    expect(legacyInstantWithExplicitMode.timingDraft.instant).toBe(false);
+    expect(legacyInstantWithExplicitMode.timingDraft.targetWpm).toBe('300');
+
+    const instantForced = sanitizeSettings({
+      mode: 'instant',
+      timingDraft: { ...draftFromTiming(DEFAULT_TIMING), targetWpm: '300', instant: false },
+    });
+    expect(instantForced.mode).toBe('instant');
+    expect(instantForced.timingDraft.instant).toBe(true);
+    expect(instantForced.timingDraft.targetWpm).toBe('10000');
   });
 
   it('writes only sanitized values and falls back on unreadable payloads', async () => {
@@ -158,12 +206,14 @@ describe('side panel persistence', () => {
 
     await saveSettings({
       ...defaultSettings(),
-      profileId: 'nonsense' as StoredSettings['profileId'],
-      pins: { bad: -5, good: 10 },
+      theme: 'nonsense' as StoredSettings['theme'],
+      mode: 'bogus' as StoredSettings['mode'],
     });
     const written = local.data.get(SETTINGS_STORAGE_KEY) as StoredSettings;
-    expect(written.profileId).toBe('average');
-    expect(written.pins).toEqual({ good: 10 });
+    expect(written.version).toBe(SETTINGS_VERSION);
+    expect(written.theme).toBe('system');
+    expect(written.mode).toBe('natural');
+    expect(Object.keys(written).sort()).toEqual(['mode', 'theme', 'timingDraft', 'version']);
 
     local.data.set(DRAFT_STORAGE_KEY, 123);
     expect(await loadDraftText()).toBe('');

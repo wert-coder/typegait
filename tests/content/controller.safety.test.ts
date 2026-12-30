@@ -817,14 +817,14 @@ describe('target capture and plan preflight errors', () => {
     expect(hudEl('hud').getAttribute('data-reason-code')).toBe(expected.reasonCode);
     expect(hudStatus()).toMatch(/^Error: /);
     expect((hudEl('hud-dismiss') as HTMLButtonElement).hidden).toBe(false);
-    expect((hudEl('hud-stop') as HTMLButtonElement).disabled).toBe(true);
-    expect((hudEl('hud-pause') as HTMLButtonElement).disabled).toBe(true);
+    expect((hudEl('hud-stop') as HTMLButtonElement).hidden).toBe(true);
+    expect((hudEl('hud-pause') as HTMLButtonElement).hidden).toBe(true);
   }
 
   it('errors with unsupported-target when no editable field is focused', async () => {
     arm([typeOp('a', 50)], { countdownMs: 0, sessionId: 'err-body' });
     expect(controller.getPhase()).toBe('countdown');
-    expect(hudStatus()).toBe('Click a field… 0');
+    expect(hudStatus()).toBe('Starting in 0…');
     await finishCountdown();
     expectErrorState({
       reasonCode: 'unsupported-target',

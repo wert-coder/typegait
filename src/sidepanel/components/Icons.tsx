@@ -164,3 +164,30 @@ export function CheckIcon({ class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function SettingsIcon({ class: cls }: IconProps) {
+  return (
+    <svg {...baseProps(cls)}>
+      <circle cx="12" cy="12" r="3.1" />
+      <path d="M12 3.3v2.2M12 18.5v2.2M4.8 7.5l1.9 1.1M17.3 15.4l1.9 1.1M4.8 16.5l1.9-1.1M17.3 8.6l1.9-1.1" />
+    </svg>
+  );
+}
+
+export function BackIcon({ class: cls }: IconProps) {
+  return (
+    <svg {...baseProps(cls)}>
+      <path d="M14.5 6 8.5 12l6 6" />
+    </svg>
+  );
+}
+
+export function TargetIcon({ class: cls }: IconProps) {
+  return (
+    <svg {...baseProps(cls)}>
+      <circle cx="12" cy="12" r="6.5" />
+      <path d="M12 2.8v3.2M12 18v3.2M2.8 12H6M18 12h3.2" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

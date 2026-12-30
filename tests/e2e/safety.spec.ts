@@ -54,8 +54,6 @@ test.describe('safety kill switch', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: LONG_TEXT,
-      seed: 5,
-      profile: 'average',
       wpm: 60,
       countdownSec: 1,
       mistakeRate: 0,
@@ -87,8 +85,6 @@ test.describe('safety kill switch', () => {
     const h = harness!;
     await configurePanel(h.sidepanel, {
       text: LONG_TEXT,
-      seed: 6,
-      profile: 'average',
       wpm: 60,
       countdownSec: 1,
       mistakeRate: 0,

@@ -3,6 +3,7 @@ import { findExtensionWorker, launchHarness, stopFixtureServer, type Harness } f
 import {
   byTestId,
   configurePanel,
+  dismissCompleted,
   expectNoErrorBanner,
   readFieldValue,
   setField,
@@ -40,13 +41,14 @@ test.describe('extension smoke', () => {
     expect(manifest.name).toBe('Typegait');
     expect(manifest.manifest_version).toBe(3);
 
-    // Core controls from the side panel contract are visible.
-    for (const testId of ['text-input', 'start-button', 'plan-summary', 'status-pill']) {
+    // Core controls from the Phase 2 main screen are visible.
+    for (const testId of ['view-main', 'text-input', 'pick-button', 'plan-summary', 'status-pill', 'settings-button']) {
       await expect(byTestId(h.sidepanel, testId)).toBeVisible();
     }
     await expect(byTestId(h.sidepanel, 'error-banner')).toBeHidden();
+    await expect(byTestId(h.sidepanel, 'pick-button')).toBeDisabled();
 
-    // Entering text updates the plan summary with character and word counts.
+    // Entering text updates the plan summary with word count, ETA and character count.
     const text = 'Hello world from Typegait'; // 25 chars, 4 words
     await setField(h.sidepanel, 'text-input', text);
     await waitForPlan(h.sidepanel, text);
@@ -56,16 +58,18 @@ test.describe('extension smoke', () => {
     expect(summary).toMatch(/\b4\b/);
     expect(summary).toMatch(/char/i);
     expect(summary).toMatch(/word/i);
+    await expect(byTestId(h.sidepanel, 'word-count')).toHaveText('4 words');
+    await expect(byTestId(h.sidepanel, 'estimated-time')).toContainText(/~\d+:\d{2}/);
 
     await expectNoErrorBanner(h.sidepanel);
-    await expect(byTestId(h.sidepanel, 'start-button')).toBeEnabled();
+    await expect(byTestId(h.sidepanel, 'pick-button')).toBeEnabled();
 
     // Before starting, the status pill shows some non-empty idle/ready label.
     const statusText = (await byTestId(h.sidepanel, 'status-pill').innerText()).trim();
     expect(statusText.length).toBeGreaterThan(0);
   });
 
-  test('side panel is the default action surface and collapses live', async () => {
+  test('side panel is the default action surface and the picker flow runs Instant from pick to Done', async () => {
     const h = harness!;
 
     const manifest = await h.sidepanel.evaluate(() => chrome.runtime.getManifest());
@@ -85,25 +89,39 @@ test.describe('extension smoke', () => {
       )
       .toBe(true);
 
-    const app = h.sidepanel.locator('form.app');
-    const optionValues = await byTestId(h.sidepanel, 'profile-select')
-      .locator('option')
-      .evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value));
-    expect(optionValues).toContain('instant');
+    // The main screen exposes the three pace modes; Instant hides the speed slider.
+    for (const id of ['mode-natural', 'mode-fast', 'mode-instant']) {
+      await expect(byTestId(h.sidepanel, id)).toBeVisible();
+    }
+    await expect(byTestId(h.sidepanel, 'wpm-slider')).toBeVisible();
 
     const text = 'Instant panel check.'; // 20 chars, 3 words
-    await configurePanel(h.sidepanel, { text, seed: 7, profile: 'instant' });
-    await expect(byTestId(h.sidepanel, 'plan-instant')).toBeVisible();
+    await configurePanel(h.sidepanel, { text, mode: 'instant', countdownSec: 1 });
+    await expect(byTestId(h.sidepanel, 'mode-instant')).toHaveAttribute('aria-checked', 'true');
+    await expect(byTestId(h.sidepanel, 'pace-readout')).toHaveText('Instant');
     await expect(byTestId(h.sidepanel, 'instant-hint')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'wpm-slider')).toHaveCount(0);
+
+    const app = h.sidepanel.locator('div.app');
+    await expect(app).toHaveAttribute('data-phase', 'idle');
 
     await startSession(h.sidepanel, h.fixture, '#target-input');
     await waitForPhase(h.sidepanel, 'countdown', { timeoutMs: 5_000 });
-    await expect(app).toHaveAttribute('data-live', 'true');
-    await expect(byTestId(h.sidepanel, 'text-input')).toBeHidden();
+    await expect(app).toHaveAttribute('data-phase', 'countdown');
+    await expect(byTestId(h.sidepanel, 'view-running')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveCount(0);
 
     await waitForPhase(h.sidepanel, 'completed', { timeoutMs: 10_000 });
     expect(await readFieldValue(h.fixture, '#target-input')).toBe(text);
-    await expect(app).toHaveAttribute('data-live', 'false');
-    await expect(byTestId(h.sidepanel, 'text-input')).toBeVisible();
+    await expect(app).toHaveAttribute('data-phase', 'completed');
+    await expect(byTestId(h.sidepanel, 'view-completed')).toBeVisible();
+    await expect(byTestId(h.sidepanel, 'session-status-text')).toContainText(/Typed 20 characters/);
+    // The main screen stays out of the way until Done is pressed.
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveCount(0);
+
+    await dismissCompleted(h.sidepanel);
+    await expect(app).toHaveAttribute('data-phase', 'idle');
+    await expect(byTestId(h.sidepanel, 'text-input')).toHaveValue(text);
+    await expect(byTestId(h.sidepanel, 'pick-button')).toBeEnabled();
   });
 });

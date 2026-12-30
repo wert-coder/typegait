@@ -47,10 +47,13 @@ describe('readStateMessage', () => {
 import { afterEach, vi } from 'vitest';
 import {
   getHttpTab,
+  isBusyPhase,
+  isLivePhase,
   parseSessionState,
   queryBackgroundState,
   queryTabState,
   readPanelTabId,
+  readPickCancelled,
   resolveStartTab,
 } from '../../src/sidepanel/lib/chrome';
 
@@ -206,6 +209,39 @@ describe('queryTabState', () => {
     await expect(queryTabState(12)).resolves.toEqual({ responded: false, state: null });
     stubTabs({ sendMessage: async () => undefined });
     await expect(queryTabState(12)).resolves.toEqual({ responded: false, state: null });
+  });
+});
+
+describe('picking phase helpers', () => {
+  it('treats picking as a busy (but not live) phase and parses picking state', () => {
+    expect(isBusyPhase('picking')).toBe(true);
+    expect(isBusyPhase('countdown')).toBe(true);
+    expect(isBusyPhase('active')).toBe(true);
+    expect(isBusyPhase('paused')).toBe(true);
+    expect(isBusyPhase('idle')).toBe(false);
+    expect(isBusyPhase('completed')).toBe(false);
+    expect(isBusyPhase('aborted')).toBe(false);
+    expect(isBusyPhase('error')).toBe(false);
+    expect(isLivePhase('picking')).toBe(false);
+
+    const parsed = parseSessionState({
+      sessionId: 's-pick',
+      phase: 'picking',
+      planOpCount: 8,
+      currentOpIndex: 0,
+      speedFactor: 1,
+      elapsedMs: 0,
+      updatedAt: 10,
+    });
+    expect(parsed).toMatchObject({ sessionId: 's-pick', phase: 'picking', planOpCount: 8 });
+  });
+
+  it('reads only well-formed picker-cancelled broadcasts', () => {
+    expect(readPickCancelled({ type: 'TG_PICK_CANCELLED', sessionId: 's-1' })).toEqual({ sessionId: 's-1' });
+    expect(readPickCancelled({ type: 'TG_PICK_CANCELLED', sessionId: '' })).toBeNull();
+    expect(readPickCancelled({ type: 'TG_PICK_CANCELLED', sessionId: 7 })).toBeNull();
+    expect(readPickCancelled({ type: 'TG_STATE', sessionId: 's-1' })).toBeNull();
+    expect(readPickCancelled(null)).toBeNull();
   });
 });
 
